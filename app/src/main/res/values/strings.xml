@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">Kuz Chat</string>
+    <string name="tagline">Fast, secure messaging, channels, statuses, and calls.</string>
+    <string name="sign_in_google">Sign in with Google</string>
+    <string name="sign_in_error_default">Sign in failed. Please try again.</string>
+    <string name="cd_app_logo">Kuz Chat logo</string>
+    <string name="cd_back">Back</string>
+    <string name="cd_search">Search</string>
+    <string name="cd_new_chat">New chat</string>
+    <string name="cd_send">Send message</string>
+    <string name="cd_record_voice">Record voice message</string>
+    <string name="cd_attach">Attach media or file</string>
+    <string name="cd_emoji">Emoji and stickers</string>
+    <string name="cd_voice_call">Voice call</string>
+    <string name="cd_video_call">Video call</string>
+    <string name="cd_more_options">More options</string>
+    <string name="cd_close">Close</string>
+</resources>

@@ -1,0 +1,6 @@
+{
+  "name": "Kuz Chat",
+  "description": "A modern WhatsApp-style messaging app with chats, groups, admin-only channels, sticker packs, photo & video statuses, saved contacts, voice notes, and video calls.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,473 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidMessageType(t) {
+      return t in ['text', 'image', 'voice', 'location', 'document', 'sticker'];
+    }
+
+    // --- VALIDATION BLUEPRINTS ---
+    function isValidPublicProfile(data) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             data.about is string && data.about.size() <= 200 &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 600)) &&
+             data.avatarColor is int &&
+             data.online is bool &&
+             (!('lastSeenAt' in data) || isValidTimestamp(data.lastSeenAt)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidUserSettings(data) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
+             (!('phoneNumber' in data) || (data.phoneNumber is string && data.phoneNumber.size() <= 32)) &&
+             data.language in ['sw', 'en'] &&
+             data.themeMode in ['system', 'light', 'dark'] &&
+             data.readReceipts is bool &&
+             data.lastSeenVisible is bool &&
+             data.notificationsEnabled is bool &&
+             data.chatWallpaperStyle in ['classic', 'solid', 'minimal'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSavedContact(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.phoneNumber is string && data.phoneNumber.size() >= 3 && data.phoneNumber.size() <= 32 &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 200)) &&
+             data.avatarColor is int &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidChat(data) {
+      return data.chatType in ['direct', 'group', 'self'] &&
+             data.title is string && data.title.size() <= 100 &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 300)) &&
+             data.avatarColor is int &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 50 &&
+             data.memberUids[0] is string &&
+             data.adminUids is list && data.adminUids.size() >= 1 && data.adminUids.size() <= 20 &&
+             data.adminUids[0] is string &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+             data.lastMessageText is string && data.lastMessageText.size() <= 500 &&
+             (!('lastMessageSenderId' in data) || (data.lastMessageSenderId is string && data.lastMessageSenderId.size() <= 128)) &&
+             isValidMessageType(data.lastMessageType) &&
+             (!('lastMessageAt' in data) || isValidTimestamp(data.lastMessageAt)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMessage(data) {
+      return data.chatId is string && isValidId(data.chatId) &&
+             data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128 &&
+             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80 &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 50 &&
+             data.memberUids[0] is string &&
+             data.text is string && data.text.size() <= 4000 &&
+             isValidMessageType(data.messageType) &&
+             (!('replyToId' in data) || (data.replyToId is string && data.replyToId.size() <= 128)) &&
+             (!('replyToText' in data) || (data.replyToText is string && data.replyToText.size() <= 300)) &&
+             (!('replyToSender' in data) || (data.replyToSender is string && data.replyToSender.size() <= 80)) &&
+             (!('attachmentUri' in data) || (data.attachmentUri is string && data.attachmentUri.size() <= 600)) &&
+             (!('attachmentName' in data) || (data.attachmentName is string && data.attachmentName.size() <= 140)) &&
+             (!('attachmentMeta' in data) || (data.attachmentMeta is string && data.attachmentMeta.size() <= 140)) &&
+             data.reactions is list && data.reactions.size() <= 50 &&
+             (data.reactions.size() == 0 || data.reactions[0] is string) &&
+             data.readBy is list && data.readBy.size() <= 50 &&
+             (data.readBy.size() == 0 || data.readBy[0] is string) &&
+             data.deletedForEveryone is bool &&
+             data.edited is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidChannel(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.description is string && data.description.size() <= 300 &&
+             data.avatarColor is int &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+             data.adminUids is list && data.adminUids.size() >= 1 && data.adminUids.size() <= 20 &&
+             data.adminUids[0] is string &&
+             data.followerUids is list && data.followerUids.size() <= 100 &&
+             (data.followerUids.size() == 0 || data.followerUids[0] is string) &&
+             data.lastPostText is string && data.lastPostText.size() <= 500 &&
+             (!('lastPostAt' in data) || isValidTimestamp(data.lastPostAt)) &&
+             data.verified is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidChannelPost(data) {
+      return data.channelId is string && isValidId(data.channelId) &&
+             data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+             data.text is string && data.text.size() <= 2000 &&
+             data.postType in ['text', 'image', 'video', 'sticker'] &&
+             (!('attachmentUri' in data) || (data.attachmentUri is string && data.attachmentUri.size() <= 600)) &&
+             data.reactions is list && data.reactions.size() <= 100 &&
+             (data.reactions.size() == 0 || data.reactions[0] is string) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidChatPref(data) {
+      return data.chatId is string && isValidId(data.chatId) &&
+             data.pinned is bool &&
+             data.archived is bool &&
+             data.muted is bool &&
+             (!('lastReadAt' in data) || isValidTimestamp(data.lastReadAt)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidStatusUpdate(data) {
+      return data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+             data.authorAvatarColor is int &&
+             data.text is string && data.text.size() <= 700 &&
+             data.bgColorHex is string && data.bgColorHex.size() >= 4 && data.bgColorHex.size() <= 16 &&
+             data.statusType in ['text', 'photo', 'video'] &&
+             (!('attachmentUri' in data) || (data.attachmentUri is string && data.attachmentUri.size() <= 600)) &&
+             data.viewerUids is list && data.viewerUids.size() <= 100 &&
+             (data.viewerUids.size() == 0 || data.viewerUids[0] is string) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCallLog(data) {
+      return data.peerId is string && data.peerId.size() >= 1 && data.peerId.size() <= 128 &&
+             data.peerName is string && data.peerName.size() >= 1 && data.peerName.size() <= 80 &&
+             data.peerAvatarColor is int &&
+             data.callType in ['voice', 'video'] &&
+             data.direction in ['outgoing', 'incoming', 'missed'] &&
+             data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 86400 &&
+             data.status in ['completed', 'missed', 'declined'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidStarredMessage(data) {
+      return data.chatId is string && isValidId(data.chatId) &&
+             data.messageId is string && isValidId(data.messageId) &&
+             data.chatTitle is string && data.chatTitle.size() <= 100 &&
+             data.senderName is string && data.senderName.size() <= 80 &&
+             data.text is string && data.text.size() <= 1000 &&
+             isValidMessageType(data.messageType) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // --- 1. PUBLIC DISCOVERABLE PROFILES (NO PII) ---
+    match /users_public/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn();
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().uid == request.auth.uid &&
+                       incoming().keys().hasAll(['uid', 'displayName', 'about', 'avatarColor', 'online', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'displayName', 'about', 'photoUrl', 'avatarColor', 'online', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
+                       isValidPublicProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidPublicProfile(incoming()) &&
+                       incoming().uid == existing().uid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'about', 'photoUrl', 'avatarColor', 'online', 'lastSeenAt', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+    }
+
+    // --- 2. PRIVATE USER SETTINGS & SUBCOLLECTIONS ---
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().uid == request.auth.uid &&
+                       incoming().keys().hasAll(['uid', 'language', 'themeMode', 'readReceipts', 'lastSeenVisible', 'notificationsEnabled', 'chatWallpaperStyle', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'email', 'phoneNumber', 'language', 'themeMode', 'readReceipts', 'lastSeenVisible', 'notificationsEnabled', 'chatWallpaperStyle', 'createdAt', 'updatedAt']) &&
+                       isValidUserSettings(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserSettings(incoming()) &&
+                       incoming().uid == existing().uid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phoneNumber', 'language', 'themeMode', 'readReceipts', 'lastSeenVisible', 'notificationsEnabled', 'chatWallpaperStyle', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Private saved contacts / phone numbers (PII strictly owner-only)
+      match /contacts/{contactId} {
+        allow get: if isOwner(userId) && isValidId(contactId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(contactId) &&
+                         incoming().keys().hasAll(['name', 'phoneNumber', 'avatarColor', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'phoneNumber', 'notes', 'avatarColor', 'createdAt', 'updatedAt']) &&
+                         isValidSavedContact(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(contactId) &&
+                         isValidSavedContact(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phoneNumber', 'notes', 'avatarColor', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(contactId);
+      }
+
+      // Per-user chat prefs (pin, archive, mute, lastReadAt)
+      match /chatPrefs/{chatId} {
+        allow get: if isOwner(userId) && isValidId(chatId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(chatId) &&
+                         incoming().chatId == chatId &&
+                         incoming().keys().hasAll(['chatId', 'pinned', 'archived', 'muted', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['chatId', 'pinned', 'archived', 'muted', 'lastReadAt', 'createdAt', 'updatedAt']) &&
+                         isValidChatPref(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(chatId) &&
+                         isValidChatPref(incoming()) &&
+                         incoming().chatId == existing().chatId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'archived', 'muted', 'lastReadAt', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(chatId);
+      }
+
+      // Per-user call logs
+      match /calls/{callId} {
+        allow get: if isOwner(userId) && isValidId(callId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(callId) &&
+                         incoming().keys().hasAll(['peerId', 'peerName', 'peerAvatarColor', 'callType', 'direction', 'durationSeconds', 'status', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['peerId', 'peerName', 'peerAvatarColor', 'callType', 'direction', 'durationSeconds', 'status', 'createdAt', 'updatedAt']) &&
+                         isValidCallLog(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(callId) &&
+                         isValidCallLog(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['durationSeconds', 'status', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(callId);
+      }
+
+      // Per-user starred messages
+      match /starred/{starredId} {
+        allow get: if isOwner(userId) && isValidId(starredId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(starredId) &&
+                         incoming().keys().hasAll(['chatId', 'messageId', 'chatTitle', 'senderName', 'text', 'messageType', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['chatId', 'messageId', 'chatTitle', 'senderName', 'text', 'messageType', 'createdAt', 'updatedAt']) &&
+                         isValidStarredMessage(incoming());
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(starredId);
+      }
+    }
+
+    // --- 3. CHATS & MESSAGES ---
+    match /chats/{chatId} {
+      allow get: if isSignedIn() && isValidId(chatId) && request.auth.uid in existing().memberUids;
+      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+
+      allow create: if isSignedIn() &&
+                       isValidId(chatId) &&
+                       incoming().createdBy == request.auth.uid &&
+                       request.auth.uid in incoming().memberUids &&
+                       request.auth.uid in incoming().adminUids &&
+                       incoming().keys().hasAll(['chatType', 'title', 'avatarColor', 'memberUids', 'adminUids', 'createdBy', 'lastMessageText', 'lastMessageType', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['chatType', 'title', 'description', 'avatarColor', 'memberUids', 'adminUids', 'createdBy', 'lastMessageText', 'lastMessageSenderId', 'lastMessageType', 'lastMessageAt', 'createdAt', 'updatedAt']) &&
+                       isValidChat(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(chatId) &&
+                       isValidChat(incoming()) &&
+                       request.auth.uid in existing().memberUids &&
+                       incoming().chatType == existing().chatType &&
+                       incoming().createdBy == existing().createdBy &&
+                       incoming().createdAt == existing().createdAt && (
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageSenderId', 'lastMessageType', 'lastMessageAt', 'updatedAt'])) ||
+                         (request.auth.uid in existing().adminUids &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'avatarColor', 'memberUids', 'adminUids', 'updatedAt'])) ||
+                         (incoming().memberUids.size() == existing().memberUids.size() - 1 &&
+                          !(request.auth.uid in incoming().memberUids) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']))
+                       );
+
+      allow delete: if isSignedIn() &&
+                       isValidId(chatId) &&
+                       request.auth.uid in existing().adminUids;
+
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidId(chatId) && isValidId(messageId) && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(chatId) &&
+                         isValidId(messageId) &&
+                         incoming().chatId == chatId &&
+                         incoming().senderId == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().keys().hasAll(['chatId', 'senderId', 'senderName', 'memberUids', 'text', 'messageType', 'reactions', 'readBy', 'deletedForEveryone', 'edited', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['chatId', 'senderId', 'senderName', 'memberUids', 'text', 'messageType', 'replyToId', 'replyToText', 'replyToSender', 'attachmentUri', 'attachmentName', 'attachmentMeta', 'reactions', 'readBy', 'deletedForEveryone', 'edited', 'createdAt', 'updatedAt']) &&
+                         isValidMessage(incoming()) &&
+                         request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.memberUids &&
+                         incoming().memberUids == get(/databases/$(database)/documents/chats/$(chatId)).data.memberUids;
+
+        allow update: if isSignedIn() &&
+                         isValidId(chatId) &&
+                         isValidId(messageId) &&
+                         isValidMessage(incoming()) &&
+                         request.auth.uid in existing().memberUids &&
+                         incoming().chatId == existing().chatId &&
+                         incoming().senderId == existing().senderId &&
+                         incoming().memberUids == existing().memberUids &&
+                         incoming().createdAt == existing().createdAt && (
+                           (existing().senderId == request.auth.uid &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['text', 'edited', 'deletedForEveryone', 'updatedAt'])) ||
+                           (incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'readBy', 'updatedAt']))
+                         );
+
+        allow delete: if isSignedIn() &&
+                         isValidId(chatId) &&
+                         isValidId(messageId) &&
+                         existing().senderId == request.auth.uid;
+      }
+    }
+
+    // --- 4. ADMIN-ONLY BROADCAST CHANNELS ---
+    match /channels/{channelId} {
+      allow get: if isSignedIn() && isValidId(channelId);
+      allow list: if isSignedIn();
+
+      allow create: if isSignedIn() &&
+                       isValidId(channelId) &&
+                       incoming().createdBy == request.auth.uid &&
+                       request.auth.uid in incoming().adminUids &&
+                       incoming().verified == false &&
+                       incoming().keys().hasAll(['name', 'description', 'avatarColor', 'createdBy', 'adminUids', 'followerUids', 'lastPostText', 'verified', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['name', 'description', 'avatarColor', 'createdBy', 'adminUids', 'followerUids', 'lastPostText', 'lastPostAt', 'verified', 'createdAt', 'updatedAt']) &&
+                       isValidChannel(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(channelId) &&
+                       isValidChannel(incoming()) &&
+                       incoming().createdBy == existing().createdBy &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().verified == existing().verified && (
+                         // Action: Admin updates channel info or last post preview
+                         (request.auth.uid in existing().adminUids &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'avatarColor', 'lastPostText', 'lastPostAt', 'updatedAt'])) ||
+                         // Action: Any signed-in user follows / unfollows channel
+                         incoming().diff(existing()).affectedKeys().hasOnly(['followerUids', 'updatedAt'])
+                       );
+
+      allow delete: if isSignedIn() &&
+                       isValidId(channelId) &&
+                       request.auth.uid in existing().adminUids;
+
+      // Channel posts: strictly ADMIN ONLY to create or delete; followers can read & react
+      match /posts/{postId} {
+        allow get: if isSignedIn() && isValidId(channelId) && isValidId(postId);
+        allow list: if isSignedIn();
+
+        allow create: if isSignedIn() &&
+                         isValidId(channelId) &&
+                         isValidId(postId) &&
+                         incoming().channelId == channelId &&
+                         incoming().authorId == request.auth.uid &&
+                         incoming().keys().hasAll(['channelId', 'authorId', 'authorName', 'text', 'postType', 'reactions', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['channelId', 'authorId', 'authorName', 'text', 'postType', 'attachmentUri', 'reactions', 'createdAt', 'updatedAt']) &&
+                         isValidChannelPost(incoming()) &&
+                         request.auth.uid in get(/databases/$(database)/documents/channels/$(channelId)).data.adminUids;
+
+        allow update: if isSignedIn() &&
+                         isValidId(channelId) &&
+                         isValidId(postId) &&
+                         isValidChannelPost(incoming()) &&
+                         incoming().channelId == existing().channelId &&
+                         incoming().authorId == existing().authorId &&
+                         incoming().createdAt == existing().createdAt && (
+                           // Any signed-in user can react to a channel post
+                           incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'updatedAt'])
+                         );
+
+        allow delete: if isSignedIn() &&
+                         isValidId(channelId) &&
+                         isValidId(postId) &&
+                         request.auth.uid in get(/databases/$(database)/documents/channels/$(channelId)).data.adminUids;
+      }
+    }
+
+    // --- 5. STATUS UPDATES (TEXT, PHOTO & VIDEO STORIES) ---
+    match /statuses/{statusId} {
+      allow get: if isSignedIn() && isValidId(statusId);
+      allow list: if isSignedIn();
+
+      allow create: if isSignedIn() &&
+                       isValidId(statusId) &&
+                       incoming().authorId == request.auth.uid &&
+                       incoming().keys().hasAll(['authorId', 'authorName', 'authorAvatarColor', 'text', 'bgColorHex', 'statusType', 'viewerUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['authorId', 'authorName', 'authorAvatarColor', 'text', 'bgColorHex', 'statusType', 'attachmentUri', 'viewerUids', 'createdAt', 'updatedAt']) &&
+                       isValidStatusUpdate(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(statusId) &&
+                       isValidStatusUpdate(incoming()) &&
+                       incoming().authorId == existing().authorId &&
+                       incoming().createdAt == existing().createdAt && (
+                         incoming().diff(existing()).affectedKeys().hasOnly(['viewerUids', 'updatedAt'])
+                       );
+
+      allow delete: if isSignedIn() &&
+                       isValidId(statusId) &&
+                       existing().authorId == request.auth.uid;
+    }
+  }
+}

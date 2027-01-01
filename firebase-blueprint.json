@@ -1,0 +1,249 @@
+{
+  "entities": {
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Discoverable Kuz Chat user profile containing no PII.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "about": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "avatarColor": { "type": "integer" },
+        "online": { "type": "boolean" },
+        "lastSeenAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "about", "avatarColor", "online", "createdAt", "updatedAt"]
+    },
+    "UserSettings": {
+      "title": "UserSettings",
+      "description": "Private user account data and app preferences scoped strictly to the owner.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "phoneNumber": { "type": "string" },
+        "language": { "type": "string", "enum": ["en", "sw"] },
+        "themeMode": { "type": "string", "enum": ["system", "light", "dark"] },
+        "readReceipts": { "type": "boolean" },
+        "lastSeenVisible": { "type": "boolean" },
+        "notificationsEnabled": { "type": "boolean" },
+        "chatWallpaperStyle": { "type": "string", "enum": ["classic", "solid", "minimal"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "language", "themeMode", "readReceipts", "lastSeenVisible", "notificationsEnabled", "chatWallpaperStyle", "createdAt", "updatedAt"]
+    },
+    "SavedContact": {
+      "title": "SavedContact",
+      "description": "A user's private saved phone number and contact record.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "phoneNumber": { "type": "string" },
+        "notes": { "type": "string" },
+        "avatarColor": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "phoneNumber", "avatarColor", "createdAt", "updatedAt"]
+    },
+    "Chat": {
+      "title": "Chat",
+      "description": "A direct 1-to-1 or group chat thread.",
+      "type": "object",
+      "properties": {
+        "chatType": { "type": "string", "enum": ["direct", "group", "self"] },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "avatarColor": { "type": "integer" },
+        "memberUids": { "type": "array" },
+        "adminUids": { "type": "array" },
+        "createdBy": { "type": "string" },
+        "lastMessageText": { "type": "string" },
+        "lastMessageSenderId": { "type": "string" },
+        "lastMessageType": { "type": "string", "enum": ["text", "image", "voice", "location", "document", "sticker"] },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["chatType", "title", "avatarColor", "memberUids", "adminUids", "createdBy", "lastMessageText", "lastMessageType", "createdAt", "updatedAt"]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "A message inside a chat with denormalized memberUids for fast rule evaluation.",
+      "type": "object",
+      "properties": {
+        "chatId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "text": { "type": "string" },
+        "messageType": { "type": "string", "enum": ["text", "image", "voice", "location", "document", "sticker"] },
+        "replyToId": { "type": "string" },
+        "replyToText": { "type": "string" },
+        "replyToSender": { "type": "string" },
+        "attachmentUri": { "type": "string" },
+        "attachmentName": { "type": "string" },
+        "attachmentMeta": { "type": "string" },
+        "reactions": { "type": "array" },
+        "readBy": { "type": "array" },
+        "deletedForEveryone": { "type": "boolean" },
+        "edited": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["chatId", "senderId", "senderName", "memberUids", "text", "messageType", "reactions", "readBy", "deletedForEveryone", "edited", "createdAt", "updatedAt"]
+    },
+    "Channel": {
+      "title": "Channel",
+      "description": "A broadcast channel run strictly by its admin(s). Anyone signed in can follow and read.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "avatarColor": { "type": "integer" },
+        "createdBy": { "type": "string" },
+        "adminUids": { "type": "array" },
+        "followerUids": { "type": "array" },
+        "lastPostText": { "type": "string" },
+        "lastPostAt": { "type": "string", "format": "date-time" },
+        "verified": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "description", "avatarColor", "createdBy", "adminUids", "followerUids", "lastPostText", "verified", "createdAt", "updatedAt"]
+    },
+    "ChannelPost": {
+      "title": "ChannelPost",
+      "description": "A broadcast post inside a channel. Only channel admins can create or delete posts.",
+      "type": "object",
+      "properties": {
+        "channelId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "text": { "type": "string" },
+        "postType": { "type": "string", "enum": ["text", "image", "video", "sticker"] },
+        "attachmentUri": { "type": "string" },
+        "reactions": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["channelId", "authorId", "authorName", "text", "postType", "reactions", "createdAt", "updatedAt"]
+    },
+    "ChatPref": {
+      "title": "ChatPref",
+      "description": "Per-user chat preferences (pin, archive, mute, lastReadAt).",
+      "type": "object",
+      "properties": {
+        "chatId": { "type": "string" },
+        "pinned": { "type": "boolean" },
+        "archived": { "type": "boolean" },
+        "muted": { "type": "boolean" },
+        "lastReadAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["chatId", "pinned", "archived", "muted", "createdAt", "updatedAt"]
+    },
+    "StatusUpdate": {
+      "title": "StatusUpdate",
+      "description": "A user status update (text, photo, or video story) visible to signed-in users.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorAvatarColor": { "type": "integer" },
+        "text": { "type": "string" },
+        "bgColorHex": { "type": "string" },
+        "statusType": { "type": "string", "enum": ["text", "photo", "video"] },
+        "attachmentUri": { "type": "string" },
+        "viewerUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorId", "authorName", "authorAvatarColor", "text", "bgColorHex", "statusType", "viewerUids", "createdAt", "updatedAt"]
+    },
+    "CallLog": {
+      "title": "CallLog",
+      "description": "A user's private call history entry.",
+      "type": "object",
+      "properties": {
+        "peerId": { "type": "string" },
+        "peerName": { "type": "string" },
+        "peerAvatarColor": { "type": "integer" },
+        "callType": { "type": "string", "enum": ["voice", "video"] },
+        "direction": { "type": "string", "enum": ["outgoing", "incoming", "missed"] },
+        "durationSeconds": { "type": "integer" },
+        "status": { "type": "string", "enum": ["completed", "missed", "declined"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["peerId", "peerName", "peerAvatarColor", "callType", "direction", "durationSeconds", "status", "createdAt", "updatedAt"]
+    },
+    "StarredMessage": {
+      "title": "StarredMessage",
+      "description": "A user's starred message bookmark.",
+      "type": "object",
+      "properties": {
+        "chatId": { "type": "string" },
+        "messageId": { "type": "string" },
+        "chatTitle": { "type": "string" },
+        "senderName": { "type": "string" },
+        "text": { "type": "string" },
+        "messageType": { "type": "string", "enum": ["text", "image", "voice", "location", "document", "sticker"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["chatId", "messageId", "chatTitle", "senderName", "text", "messageType", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users_public/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Public discoverable user profiles without PII."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserSettings" },
+      "description": "Private user account data and settings."
+    },
+    "/users/{userId}/contacts/{contactId}": {
+      "schema": { "$ref": "#/entities/SavedContact" },
+      "description": "Private saved phone numbers and contact notes."
+    },
+    "/users/{userId}/chatPrefs/{chatId}": {
+      "schema": { "$ref": "#/entities/ChatPref" },
+      "description": "Per-user chat preferences (pin, archive, mute)."
+    },
+    "/users/{userId}/calls/{callId}": {
+      "schema": { "$ref": "#/entities/CallLog" },
+      "description": "Private call history entries."
+    },
+    "/users/{userId}/starred/{starredId}": {
+      "schema": { "$ref": "#/entities/StarredMessage" },
+      "description": "Private starred message bookmarks."
+    },
+    "/chats/{chatId}": {
+      "schema": { "$ref": "#/entities/Chat" },
+      "description": "Shared direct, group, and self chat rooms."
+    },
+    "/chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/Message" },
+      "description": "Messages belonging to a chat thread."
+    },
+    "/channels/{channelId}": {
+      "schema": { "$ref": "#/entities/Channel" },
+      "description": "Admin-run broadcast channels."
+    },
+    "/channels/{channelId}/posts/{postId}": {
+      "schema": { "$ref": "#/entities/ChannelPost" },
+      "description": "Admin-only broadcast posts inside a channel."
+    },
+    "/statuses/{statusId}": {
+      "schema": { "$ref": "#/entities/StatusUpdate" },
+      "description": "Status updates feed (text, photo, video)."
+    }
+  }
+}
