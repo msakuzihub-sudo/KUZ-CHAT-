@@ -11,6 +11,9 @@
         "photoUrl": { "type": "string" },
         "avatarColor": { "type": "integer" },
         "online": { "type": "boolean" },
+        "verified": { "type": "boolean" },
+        "verifiedPlan": { "type": "string", "enum": ["monthly", "yearly"] },
+        "verifiedUntil": { "type": "string", "format": "date-time" },
         "lastSeenAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -213,6 +216,27 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["authorId", "authorName", "title", "body", "priority", "createdAt", "updatedAt"]
+    },
+    "VerificationRequest": {
+      "title": "VerificationRequest",
+      "description": "User payment submission for Verified badge (MSAKUZI HUB), reviewed and approved strictly by admin.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "plan": { "type": "string", "enum": ["monthly", "yearly"] },
+        "amountTsh": { "type": "integer" },
+        "amountUsdLabel": { "type": "string" },
+        "paymentRef": { "type": "string" },
+        "recipientName": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "reviewedBy": { "type": "string" },
+        "reviewedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userName", "plan", "amountTsh", "amountUsdLabel", "paymentRef", "recipientName", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -263,6 +287,10 @@
     "/announcements/{announcementId}": {
       "schema": { "$ref": "#/entities/Announcement" },
       "description": "Global admin-only broadcast announcements visible to all signed-in users."
+    },
+    "/verificationRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/VerificationRequest" },
+      "description": "Manual payment verification requests for Verified badges (MSAKUZI HUB), approved strictly by admin."
     }
   }
 }

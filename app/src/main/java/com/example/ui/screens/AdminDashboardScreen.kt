@@ -31,10 +31,12 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.RssFeed
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -44,6 +46,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -67,10 +70,12 @@ import com.example.data.model.Announcement
 import com.example.data.model.Channel
 import com.example.data.model.PublicProfile
 import com.example.data.model.StatusUpdate
+import com.example.data.model.VerificationRequest
 import com.example.data.util.UiState
 import com.example.data.util.friendlyTimestamp
 import com.example.ui.components.KuzAvatar
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.VerifiedBadge
 import com.example.ui.theme.KuzTheme
 import com.example.ui.theme.LocalStrings
 
@@ -80,9 +85,13 @@ fun AdminDashboardScreen(
     channelsState: UiState<List<Channel>>,
     statusesState: UiState<List<StatusUpdate>>,
     announcementsState: UiState<List<Announcement>>,
+    verificationRequestsState: UiState<List<VerificationRequest>> = UiState.Success(emptyList()),
     onBack: () -> Unit,
     onPostAnnouncement: (title: String, body: String, priority: String, onSuccess: () -> Unit) -> Unit,
     onDeleteAnnouncement: (String) -> Unit,
+    onApproveVerification: (VerificationRequest) -> Unit = {},
+    onRejectVerification: (String) -> Unit = {},
+    onToggleUserVerified: (userId: String, currentlyVerified: Boolean) -> Unit = { _, _ -> },
 ) {
     BackHandler { onBack() }
     val strings = LocalStrings.current
@@ -91,11 +100,14 @@ fun AdminDashboardScreen(
     val channels = (channelsState as? UiState.Success)?.data.orEmpty()
     val statuses = (statusesState as? UiState.Success)?.data.orEmpty()
     val announcements = (announcementsState as? UiState.Success)?.data.orEmpty()
+    val verificationRequests = (verificationRequestsState as? UiState.Success)?.data.orEmpty()
+    val pendingCount = remember(verificationRequests) { verificationRequests.count { it.status == "pending" } }
 
     val onlineCount = remember(profiles) { profiles.count { it.online } }
     val sortedProfiles = remember(profiles) {
         profiles.sortedWith(
             compareByDescending<PublicProfile> { it.online }
+                .thenByDescending { it.verified }
                 .thenBy { it.displayName.lowercase() }
         )
     }
@@ -191,6 +203,36 @@ fun AdminDashboardScreen(
                             modifier = Modifier.weight(1f).testTag("stat_total_statuses"),
                         )
                     }
+                }
+            }
+
+            // Verification Requests (MSAKUZI HUB)
+            item(key = "verification_requests_header") {
+                SectionHeader("${strings.verificationRequests} ($pendingCount pending)")
+            }
+
+            if (verificationRequests.isEmpty()) {
+                item(key = "vr_empty") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        VerifiedBadge(size = 18.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = strings.noVerificationRequests,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            } else {
+                items(verificationRequests, key = { "vr_${it.id}" }) { req ->
+                    VerificationRequestCard(
+                        request = req,
+                        onApprove = { onApproveVerification(req) },
+                        onReject = { onRejectVerification(req.id) },
+                    )
                 }
             }
 
@@ -398,19 +440,37 @@ fun AdminDashboardScreen(
                         )
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = user.displayName.ifBlank { "Kuz User" },
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = user.displayName.ifBlank { "Kuz User" },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (user.verified) {
+                                    Spacer(Modifier.width(4.dp))
+                                    VerifiedBadge(size = 15.dp)
+                                }
+                            }
                             Text(
                                 text = user.about.ifBlank { "Hey there! I am using Kuz Chat." },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        IconButton(
+                            onClick = { onToggleUserVerified(user.uid, user.verified) },
+                            modifier = Modifier.testTag("toggle_verify_user_${user.uid}"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Verified,
+                                contentDescription = if (user.verified) "Remove verification" else "Verify user",
+                                tint = if (user.verified) Color(0xFF1D9BF0)
+                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                         Surface(
@@ -570,6 +630,95 @@ private fun AnnouncementAdminCard(
                     tint = MaterialTheme.colorScheme.error,
                     modifier = Modifier.size(20.dp),
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VerificationRequestCard(
+    request: VerificationRequest,
+    onApprove: () -> Unit,
+    onReject: () -> Unit,
+) {
+    val strings = LocalStrings.current
+    val (statusBg, statusFg, statusLabel) = when (request.status) {
+        "approved" -> Triple(Color(0xFF16A34A).copy(alpha = 0.15f), Color(0xFF15803D), "Approved")
+        "rejected" -> Triple(MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer, "Rejected")
+        else -> Triple(Color(0xFF1D9BF0).copy(alpha = 0.14f), Color(0xFF0369A1), "Pending")
+    }
+
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        modifier = Modifier.fillMaxWidth().testTag("verification_request_card_${request.id}"),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = request.userName.ifBlank { "Kuz User" },
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                )
+                Surface(shape = RoundedCornerShape(8.dp), color = statusBg) {
+                    Text(
+                        text = statusLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = statusFg,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
+                }
+            }
+            Text(
+                text = "${request.plan.replaceFirstChar { it.uppercase() }} • TSh ${request.amountTsh} (${request.amountUsdLabel}) → ${request.recipientName}",
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = "Ref: ${request.paymentRef}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (request.userEmail.isNotBlank()) {
+                Text(
+                    text = request.userEmail,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (request.status == "pending") {
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = onReject,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f).testTag("reject_vr_${request.id}"),
+                    ) {
+                        Text(strings.rejectRequest, color = MaterialTheme.colorScheme.error)
+                    }
+                    Button(
+                        onClick = onApprove,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1D9BF0)),
+                        modifier = Modifier.weight(1.4f).testTag("approve_vr_${request.id}"),
+                    ) {
+                        Icon(Icons.Filled.Verified, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(strings.confirmAndVerify, maxLines = 1)
+                    }
+                }
             }
         }
     }

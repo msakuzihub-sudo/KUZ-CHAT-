@@ -14,6 +14,7 @@ import com.example.data.model.SavedContact
 import com.example.data.model.StarredMessage
 import com.example.data.model.StatusUpdate
 import com.example.data.model.UserSettings
+import com.example.data.model.VerificationRequest
 import com.example.data.util.OperationType
 import com.example.data.util.handleFirestoreError
 import com.example.ui.theme.AvatarPalette
@@ -34,6 +35,7 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import java.util.Calendar
 import kotlin.math.abs
 
 class KuzChatRepository(
@@ -330,6 +332,190 @@ class KuzChatRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- VERIFIED BADGE PAYMENT REQUESTS (MSAKUZI HUB) ---
+    fun observeMyVerificationRequests(currentUserId: String): Flow<List<VerificationRequest>> = flow {
+        val path = "verificationRequests"
+        emitAll(
+            db.collection(path)
+                .whereEqualTo("userId", currentUserId)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(VerificationRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logFirestoreErrors(currentUserId, OperationType.LIST, path)
+        )
+    }
+
+    fun observeAllVerificationRequests(currentUserId: String): Flow<List<VerificationRequest>> = flow {
+        val path = "verificationRequests"
+        emitAll(
+            db.collection(path)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(VerificationRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedWith(
+                            compareBy<VerificationRequest> {
+                                when (it.status) {
+                                    "pending" -> 0
+                                    "approved" -> 1
+                                    else -> 2
+                                }
+                            }.thenByDescending { it.createdAt ?: Timestamp(0, 0) }
+                        )
+                }
+                .logFirestoreErrors(currentUserId, OperationType.LIST, path)
+        )
+    }
+
+    suspend fun submitVerificationRequest(
+        userName: String,
+        userEmail: String?,
+        plan: String,
+        paymentRef: String,
+    ): Result<Unit> {
+        var path = "verificationRequests"
+        return try {
+            val uid = requireUserId()
+            val safeRef = paymentRef.trim().take(120)
+            require(safeRef.isNotEmpty()) { "Please enter your payment reference or sender name" }
+            val safePlan = if (plan == "yearly") "yearly" else "monthly"
+            val amountTsh = if (safePlan == "yearly") 10000L else 2000L
+            val amountUsdLabel = if (safePlan == "yearly") "~$4.00" else "~$0.80"
+
+            val ref = db.collection("verificationRequests").document()
+            path = ref.path
+            val payload = buildMap<String, Any> {
+                put("userId", uid)
+                put("userName", userName.ifBlank { "Kuz User" }.take(80))
+                if (!userEmail.isNullOrBlank()) put("userEmail", userEmail.take(160))
+                put("plan", safePlan)
+                put("amountTsh", amountTsh)
+                put("amountUsdLabel", amountUsdLabel)
+                put("paymentRef", safeRef)
+                put("recipientName", "MSAKUZI HUB")
+                put("status", "pending")
+                put("createdAt", FieldValue.serverTimestamp())
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
+            ref.set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun cancelVerificationRequest(requestId: String): Result<Unit> {
+        val path = "verificationRequests/$requestId"
+        return try {
+            requireUserId()
+            db.document(path).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun approveVerificationRequest(request: VerificationRequest): Result<Unit> {
+        var path = "verificationRequests/${request.id}"
+        return try {
+            val adminUid = requireUserId()
+            val cal = Calendar.getInstance()
+            if (request.plan == "yearly") {
+                cal.add(Calendar.DAY_OF_YEAR, 365)
+            } else {
+                cal.add(Calendar.DAY_OF_YEAR, 30)
+            }
+            val expiry = Timestamp(cal.time)
+
+            val batch = db.batch()
+            val reqRef = db.collection("verificationRequests").document(request.id)
+            batch.update(
+                reqRef,
+                mapOf(
+                    "status" to "approved",
+                    "reviewedBy" to adminUid,
+                    "reviewedAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            )
+            val userRef = db.collection("users_public").document(request.userId)
+            batch.update(
+                userRef,
+                mapOf(
+                    "verified" to true,
+                    "verifiedPlan" to request.plan,
+                    "verifiedUntil" to expiry,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            )
+            path = userRef.path
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun rejectVerificationRequest(requestId: String): Result<Unit> {
+        val path = "verificationRequests/$requestId"
+        return try {
+            val adminUid = requireUserId()
+            db.document(path).update(
+                mapOf(
+                    "status" to "rejected",
+                    "reviewedBy" to adminUid,
+                    "reviewedAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setUserVerifiedByAdmin(userId: String, verified: Boolean, plan: String = "monthly"): Result<Unit> {
+        val path = "users_public/$userId"
+        return try {
+            requireUserId()
+            val updates = if (verified) {
+                val cal = Calendar.getInstance()
+                cal.add(Calendar.DAY_OF_YEAR, if (plan == "yearly") 365 else 30)
+                mapOf<String, Any>(
+                    "verified" to true,
+                    "verifiedPlan" to plan,
+                    "verifiedUntil" to Timestamp(cal.time),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            } else {
+                mapOf<String, Any>(
+                    "verified" to false,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            }
+            db.document(path).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }

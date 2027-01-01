@@ -22,6 +22,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.outlined.Contacts
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Wallpaper
@@ -53,6 +54,7 @@ import com.example.data.model.PublicProfile
 import com.example.data.model.UserSettings
 import com.example.ui.components.KuzAvatar
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.VerifiedBadge
 import com.example.ui.theme.KuzTheme
 import com.example.ui.theme.LocalStrings
 
@@ -65,6 +67,7 @@ fun SettingsScreen(
     isAdmin: Boolean = false,
     onBack: () -> Unit,
     onOpenSavedContacts: () -> Unit,
+    onOpenGetVerified: () -> Unit = {},
     onOpenAdminPanel: () -> Unit = {},
     onUpdateProfile: (displayName: String, about: String) -> Unit,
     onSetThemeMode: (String) -> Unit,
@@ -121,10 +124,16 @@ fun SettingsScreen(
                 )
                 Spacer(Modifier.width(16.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = myProfile?.displayName ?: "Kuz User",
-                        style = MaterialTheme.typography.titleLarge,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = myProfile?.displayName ?: "Kuz User",
+                            style = MaterialTheme.typography.titleLarge,
+                        )
+                        if (myProfile?.verified == true) {
+                            Spacer(Modifier.width(6.dp))
+                            VerifiedBadge(size = 20.dp)
+                        }
+                    }
                     Text(
                         text = myProfile?.about ?: "Hey there! I am using Kuz Chat.",
                         style = MaterialTheme.typography.bodyMedium,
@@ -158,6 +167,39 @@ fun SettingsScreen(
                     Text(strings.savedContacts, style = MaterialTheme.typography.titleMedium)
                     Text(
                         "Manage saved phone numbers",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            HorizontalDivider(color = KuzTheme.colors.divider)
+
+            // Get Verified row (visible to all users)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenGetVerified)
+                    .padding(horizontal = 20.dp, vertical = 16.dp)
+                    .testTag("settings_get_verified_row"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Verified,
+                    contentDescription = strings.getVerified,
+                    tint = Color(0xFF1D9BF0),
+                )
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (myProfile?.verified == true) strings.verifiedActive else strings.getVerified,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF1D9BF0),
+                    )
+                    Text(
+                        text = if (myProfile?.verified == true) "Blue badge is active on your profile"
+                        else "TSh 2,000/mo (~$0.80) · TSh 10,000/yr (~$4.00)",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

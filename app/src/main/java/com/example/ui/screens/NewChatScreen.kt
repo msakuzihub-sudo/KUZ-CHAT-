@@ -58,6 +58,7 @@ import com.example.data.util.UiState
 import com.example.ui.components.KuzAvatar
 import com.example.ui.components.KuzSearchBar
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.VerifiedBadge
 import com.example.ui.theme.LocalStrings
 
 @Composable
@@ -366,7 +367,13 @@ fun NewChatScreen(
                             )
                             Spacer(Modifier.width(14.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(person.displayName, style = MaterialTheme.typography.titleMedium)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(person.displayName, style = MaterialTheme.typography.titleMedium)
+                                    if (person.verified) {
+                                        Spacer(Modifier.width(5.dp))
+                                        VerifiedBadge(size = 16.dp)
+                                    }
+                                }
                                 Text(
                                     person.about,
                                     style = MaterialTheme.typography.bodySmall,

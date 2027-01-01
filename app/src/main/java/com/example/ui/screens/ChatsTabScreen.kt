@@ -75,6 +75,7 @@ import com.example.ui.components.KuzEmptyState
 import com.example.ui.components.KuzSearchBar
 import com.example.ui.components.ReadReceiptIcon
 import com.example.ui.components.UnreadBadge
+import com.example.ui.components.VerifiedBadge
 import com.example.ui.theme.KuzTheme
 import com.example.ui.theme.LocalStrings
 
@@ -483,8 +484,13 @@ private fun ChatListRow(
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f, fill = false),
                     )
+                    if (row.peerVerified) {
+                        Spacer(Modifier.width(4.dp))
+                        VerifiedBadge(size = 16.dp)
+                    }
+                    Spacer(Modifier.weight(1f))
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = friendlyTimestamp(

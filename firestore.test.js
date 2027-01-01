@@ -316,3 +316,123 @@ test("Announcements: only verified admin can create/update/delete; all signed-in
   );
   await assertSucceeds(adminDb.collection("announcements").doc("ann_1").delete());
 });
+
+test("Verification requests: users submit pending MSAKUZI HUB payment; only admin can approve or set verified", async () => {
+  const adminUid = "admin_msakuzi";
+  const adminDb = testEnv.authenticatedContext(adminUid, {
+    email: "msakuzihub@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB, {
+    email: "bob@example.com",
+    email_verified: true,
+  }).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE, {
+    email: "charlie@example.com",
+    email_verified: true,
+  }).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  // Bob creates his public profile (cannot self-verify)
+  await assertFails(
+    bobDb.collection("users_public").doc(BOB).set({
+      uid: BOB,
+      displayName: "Bob",
+      about: "Hi",
+      avatarColor: 0xFF008069,
+      online: true,
+      verified: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    bobDb.collection("users_public").doc(BOB).set({
+      uid: BOB,
+      displayName: "Bob",
+      about: "Hi",
+      avatarColor: 0xFF008069,
+      online: true,
+      verified: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Bob CANNOT update verified on his own profile
+  await assertFails(
+    bobDb.collection("users_public").doc(BOB).update({
+      verified: true,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Bob CANNOT submit a request with wrong amount or wrong recipient
+  await assertFails(
+    bobDb.collection("verificationRequests").doc("vr_bad").set({
+      userId: BOB,
+      userName: "Bob",
+      plan: "monthly",
+      amountTsh: 500,
+      amountUsdLabel: "~$0.20",
+      paymentRef: "TX12345",
+      recipientName: "MSAKUZI HUB",
+      status: "pending",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Bob submits valid yearly payment request to MSAKUZI HUB
+  await assertSucceeds(
+    bobDb.collection("verificationRequests").doc("vr_1").set({
+      userId: BOB,
+      userName: "Bob",
+      userEmail: "bob@example.com",
+      plan: "yearly",
+      amountTsh: 10000,
+      amountUsdLabel: "~$4.00",
+      paymentRef: "M-PESA REF ABC999",
+      recipientName: "MSAKUZI HUB",
+      status: "pending",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Bob can query his own requests; Charlie CANNOT read Bob's request
+  await assertSucceeds(bobDb.collection("verificationRequests").where("userId", "==", BOB).get());
+  await assertFails(charlieDb.collection("verificationRequests").doc("vr_1").get());
+
+  // Bob CANNOT self-approve his request
+  await assertFails(
+    bobDb.collection("verificationRequests").doc("vr_1").update({
+      status: "approved",
+      reviewedBy: BOB,
+      reviewedAt: new Date(Date.now() - 500),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Admin can list all requests, approve Bob's request, and set Bob verified
+  await assertSucceeds(adminDb.collection("verificationRequests").get());
+  const reviewTime = new Date(Date.now() - 400);
+  await assertSucceeds(
+    adminDb.collection("verificationRequests").doc("vr_1").update({
+      status: "approved",
+      reviewedBy: adminUid,
+      reviewedAt: reviewTime,
+      updatedAt: reviewTime,
+    })
+  );
+  const futureDate = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);
+  await assertSucceeds(
+    adminDb.collection("users_public").doc(BOB).update({
+      verified: true,
+      verifiedPlan: "yearly",
+      verifiedUntil: futureDate,
+      updatedAt: reviewTime,
+    })
+  );
+});

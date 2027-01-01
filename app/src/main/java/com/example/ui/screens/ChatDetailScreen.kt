@@ -124,6 +124,7 @@ import com.example.data.util.formatDuration
 import com.example.data.util.formatTimeOnly
 import com.example.ui.components.KuzAvatar
 import com.example.ui.components.ReadReceiptIcon
+import com.example.ui.components.VerifiedBadge
 import com.example.ui.theme.KuzTheme
 import com.example.ui.theme.LocalStrings
 import com.example.ui.viewmodel.ChatDetailViewModel
@@ -300,13 +301,25 @@ fun ChatDetailScreen(
                     )
                     Spacer(Modifier.width(10.dp))
                     Column {
-                        Text(
-                            text = displayTitle,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = if (KuzTheme.colors.isDark) MaterialTheme.colorScheme.onSurface else Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = displayTitle,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = if (KuzTheme.colors.isDark) MaterialTheme.colorScheme.onSurface else Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            val showBadge = (chat?.chatType == "direct" && peerProfile?.verified == true) ||
+                                (chat?.chatType == "self" && myProfile?.verified == true)
+                            if (showBadge) {
+                                Spacer(Modifier.width(5.dp))
+                                VerifiedBadge(
+                                    size = 16.dp,
+                                    tint = if (KuzTheme.colors.isDark) Color(0xFF1D9BF0) else Color.White,
+                                )
+                            }
+                        }
                         Text(
                             text = when (chat?.chatType) {
                                 "group" -> "${chat.memberUids.size} ${strings.members}"

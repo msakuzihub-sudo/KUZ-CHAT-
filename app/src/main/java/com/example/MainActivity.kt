@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.RadioButtonChecked
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Contacts
@@ -92,6 +93,7 @@ import com.example.ui.screens.ChatDetailScreen
 import com.example.ui.screens.ChatInfoScreen
 import com.example.ui.screens.ChatsTabScreen
 import com.example.ui.screens.CommunitiesTabScreen
+import com.example.ui.screens.GetVerifiedScreen
 import com.example.ui.screens.NewChatScreen
 import com.example.ui.screens.SavedContactsScreen
 import com.example.ui.screens.SettingsScreen
@@ -118,6 +120,7 @@ sealed interface KuzScreen {
     data object Starred : KuzScreen
     data object Settings : KuzScreen
     data object AdminDashboard : KuzScreen
+    data object GetVerified : KuzScreen
 }
 
 class MainActivity : ComponentActivity() {
@@ -204,6 +207,8 @@ private fun AuthenticatedKuzApp(
     val callsState by mainViewModel.callsState.collectAsStateWithLifecycle()
     val starredState by mainViewModel.starredState.collectAsStateWithLifecycle()
     val announcementsState by mainViewModel.announcementsState.collectAsStateWithLifecycle()
+    val myVerificationRequestsState by mainViewModel.myVerificationRequestsState.collectAsStateWithLifecycle()
+    val allVerificationRequestsState by mainViewModel.allVerificationRequestsState.collectAsStateWithLifecycle()
     val toastMsg by mainViewModel.toastMessage.collectAsStateWithLifecycle()
     val activeCall by mainViewModel.activeCall.collectAsStateWithLifecycle()
 
@@ -370,6 +375,7 @@ private fun AuthenticatedKuzApp(
                 isAdmin = mainViewModel.isAdmin,
                 onBack = { currentScreen = KuzScreen.Home },
                 onOpenSavedContacts = { currentScreen = KuzScreen.SavedContacts },
+                onOpenGetVerified = { currentScreen = KuzScreen.GetVerified },
                 onOpenAdminPanel = { currentScreen = KuzScreen.AdminDashboard },
                 onUpdateProfile = { name, about -> mainViewModel.updateProfile(name, about) },
                 onSetThemeMode = { mainViewModel.setThemeMode(it) },
@@ -384,17 +390,35 @@ private fun AuthenticatedKuzApp(
             )
         }
 
+        KuzScreen.GetVerified -> {
+            GetVerifiedScreen(
+                myProfile = myProfile,
+                myRequestsState = myVerificationRequestsState,
+                onBack = { currentScreen = KuzScreen.Home },
+                onSubmitRequest = { plan, ref, onSuccess ->
+                    mainViewModel.submitVerificationRequest(plan, ref, onSuccess)
+                },
+                onCancelRequest = { id -> mainViewModel.cancelVerificationRequest(id) },
+            )
+        }
+
         KuzScreen.AdminDashboard -> {
             AdminDashboardScreen(
                 profilesState = profilesState,
                 channelsState = channelsState,
                 statusesState = statusesState,
                 announcementsState = announcementsState,
+                verificationRequestsState = allVerificationRequestsState,
                 onBack = { currentScreen = KuzScreen.Home },
                 onPostAnnouncement = { title, body, priority, onSuccess ->
                     mainViewModel.postAnnouncement(title, body, priority, onSuccess)
                 },
                 onDeleteAnnouncement = { id -> mainViewModel.deleteAnnouncement(id) },
+                onApproveVerification = { req -> mainViewModel.approveVerificationRequest(req) },
+                onRejectVerification = { id -> mainViewModel.rejectVerificationRequest(id) },
+                onToggleUserVerified = { uid, currentlyVerified ->
+                    mainViewModel.setUserVerifiedByAdmin(uid, !currentlyVerified)
+                },
             )
         }
 
@@ -461,6 +485,21 @@ private fun AuthenticatedKuzApp(
                                                 overflowExpanded = false
                                                 currentScreen = KuzScreen.Starred
                                             },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(strings.getVerified) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    Icons.Filled.Verified,
+                                                    null,
+                                                    tint = androidx.compose.ui.graphics.Color(0xFF1D9BF0),
+                                                )
+                                            },
+                                            onClick = {
+                                                overflowExpanded = false
+                                                currentScreen = KuzScreen.GetVerified
+                                            },
+                                            modifier = Modifier.testTag("overflow_get_verified_item"),
                                         )
                                         DropdownMenuItem(
                                             text = { Text(strings.settings) },

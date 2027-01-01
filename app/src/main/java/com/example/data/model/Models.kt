@@ -16,6 +16,9 @@ data class PublicProfile(
     val photoUrl: String = "",
     val avatarColor: Long = 0xFF008069L,
     val online: Boolean = true,
+    val verified: Boolean = false,
+    val verifiedPlan: String = "",
+    val verifiedUntil: Timestamp? = null,
     @ServerTimestamp val lastSeenAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
@@ -196,6 +199,25 @@ data class Announcement(
     @ServerTimestamp val updatedAt: Timestamp? = null,
 )
 
+@Keep
+@IgnoreExtraProperties
+data class VerificationRequest(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val userName: String = "",
+    val userEmail: String = "",
+    val plan: String = "monthly", // monthly | yearly
+    val amountTsh: Long = 2000L,
+    val amountUsdLabel: String = "~$0.80",
+    val paymentRef: String = "",
+    val recipientName: String = "MSAKUZI HUB",
+    val status: String = "pending", // pending | approved | rejected
+    val reviewedBy: String = "",
+    @ServerTimestamp val reviewedAt: Timestamp? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
 data class ChatRowItem(
     val chat: Chat,
     val pref: ChatPref?,
@@ -204,6 +226,7 @@ data class ChatRowItem(
     val displayPhotoUrl: String,
     val peerOnline: Boolean,
     val peerUid: String?,
+    val peerVerified: Boolean = false,
     val unreadIndicator: Boolean,
 )
 

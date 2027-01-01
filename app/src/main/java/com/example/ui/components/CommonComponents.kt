@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -247,5 +248,19 @@ fun SectionHeader(title: String, modifier: Modifier = Modifier) {
         style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.primary,
         modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+    )
+}
+
+@Composable
+fun VerifiedBadge(
+    size: Dp = 18.dp,
+    tint: Color = Color(0xFF1D9BF0),
+    modifier: Modifier = Modifier,
+) {
+    Icon(
+        imageVector = Icons.Filled.Verified,
+        contentDescription = "Verified",
+        tint = tint,
+        modifier = modifier.size(size),
     )
 }

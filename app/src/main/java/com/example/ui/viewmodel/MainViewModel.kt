@@ -15,6 +15,7 @@ import com.example.data.model.SavedContact
 import com.example.data.model.StarredMessage
 import com.example.data.model.StatusUpdate
 import com.example.data.model.UserSettings
+import com.example.data.model.VerificationRequest
 import com.example.data.preferences.UserPreferences
 import com.example.data.repository.KuzChatRepository
 import com.example.data.util.UiState
@@ -28,6 +29,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -140,6 +142,7 @@ class MainViewModel(
                             displayPhotoUrl = photoUrl,
                             peerOnline = peer?.online ?: false,
                             peerUid = peerUid,
+                            peerVerified = peer?.verified ?: false,
                             unreadIndicator = unread,
                         )
                     }.sortedWith(
@@ -174,6 +177,21 @@ class MainViewModel(
             .map<List<Announcement>, UiState<List<Announcement>>> { UiState.Success(it) }
             .catch { emit(unwrapError("announcements", it)) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    val myVerificationRequestsState: StateFlow<UiState<List<VerificationRequest>>> =
+        repository.observeMyVerificationRequests(currentUserId)
+            .map<List<VerificationRequest>, UiState<List<VerificationRequest>>> { UiState.Success(it) }
+            .catch { emit(unwrapError("myVerificationRequests", it)) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    val allVerificationRequestsState: StateFlow<UiState<List<VerificationRequest>>> =
+        (if (isAdmin) {
+            repository.observeAllVerificationRequests(currentUserId)
+                .map<List<VerificationRequest>, UiState<List<VerificationRequest>>> { UiState.Success(it) }
+                .catch { emit(unwrapError("allVerificationRequests", it)) }
+        } else {
+            flowOf<UiState<List<VerificationRequest>>>(UiState.Success(emptyList()))
+        }).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
     private fun unwrapError(tag: String, error: Throwable): UiState.Error {
         val fsError = generateSequence(error) { it.cause }
@@ -261,6 +279,53 @@ class MainViewModel(
         viewModelScope.launch {
             repository.deleteAnnouncement(announcementId)
                 .onSuccess { _toastMessage.value = "Announcement deleted" }
+                .onFailure { _toastMessage.value = it.localizedMessage }
+        }
+    }
+
+    // --- VERIFIED BADGE PAYMENTS & ADMIN APPROVAL ---
+    fun submitVerificationRequest(plan: String, paymentRef: String, onSuccess: () -> Unit = {}) {
+        viewModelScope.launch {
+            val name = myProfile()?.displayName ?: "Kuz User"
+            repository.submitVerificationRequest(name, currentUserEmail, plan, paymentRef)
+                .onSuccess {
+                    _toastMessage.value = "Payment submitted — waiting for MSAKUZI HUB confirmation"
+                    onSuccess()
+                }
+                .onFailure { _toastMessage.value = it.localizedMessage }
+        }
+    }
+
+    fun cancelVerificationRequest(requestId: String) {
+        viewModelScope.launch {
+            repository.cancelVerificationRequest(requestId)
+                .onSuccess { _toastMessage.value = "Request cancelled" }
+                .onFailure { _toastMessage.value = it.localizedMessage }
+        }
+    }
+
+    fun approveVerificationRequest(request: VerificationRequest) {
+        viewModelScope.launch {
+            repository.approveVerificationRequest(request)
+                .onSuccess { _toastMessage.value = "${request.userName} is now Verified!" }
+                .onFailure { _toastMessage.value = it.localizedMessage }
+        }
+    }
+
+    fun rejectVerificationRequest(requestId: String) {
+        viewModelScope.launch {
+            repository.rejectVerificationRequest(requestId)
+                .onSuccess { _toastMessage.value = "Verification request rejected" }
+                .onFailure { _toastMessage.value = it.localizedMessage }
+        }
+    }
+
+    fun setUserVerifiedByAdmin(userId: String, verified: Boolean, plan: String = "monthly") {
+        viewModelScope.launch {
+            repository.setUserVerifiedByAdmin(userId, verified, plan)
+                .onSuccess {
+                    _toastMessage.value = if (verified) "User verified" else "Verification removed"
+                }
                 .onFailure { _toastMessage.value = it.localizedMessage }
         }
     }

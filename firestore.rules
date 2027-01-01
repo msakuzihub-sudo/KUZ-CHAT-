@@ -50,6 +50,9 @@ service cloud.firestore {
              (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 600)) &&
              data.avatarColor is int &&
              data.online is bool &&
+             (!('verified' in data) || data.verified is bool) &&
+             (!('verifiedPlan' in data) || data.verifiedPlan in ['monthly', 'yearly']) &&
+             (!('verifiedUntil' in data) || data.verifiedUntil is timestamp) &&
              (!('lastSeenAt' in data) || isValidTimestamp(data.lastSeenAt)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
@@ -206,6 +209,22 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isValidVerificationRequest(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80 &&
+             (!('userEmail' in data) || (data.userEmail is string && data.userEmail.size() <= 160)) &&
+             data.plan in ['monthly', 'yearly'] &&
+             ((data.plan == 'monthly' && data.amountTsh == 2000) || (data.plan == 'yearly' && data.amountTsh == 10000)) &&
+             data.amountUsdLabel is string && data.amountUsdLabel.size() >= 1 && data.amountUsdLabel.size() <= 24 &&
+             data.paymentRef is string && data.paymentRef.size() >= 1 && data.paymentRef.size() <= 120 &&
+             data.recipientName == 'MSAKUZI HUB' &&
+             data.status in ['pending', 'approved', 'rejected'] &&
+             (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 128)) &&
+             (!('reviewedAt' in data) || isValidTimestamp(data.reviewedAt)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
     // --- 1. PUBLIC DISCOVERABLE PROFILES (NO PII) ---
     match /users_public/{userId} {
       allow get: if isSignedIn() && isValidId(userId);
@@ -214,16 +233,22 @@ service cloud.firestore {
       allow create: if isOwner(userId) &&
                        isValidId(userId) &&
                        incoming().uid == request.auth.uid &&
+                       (!('verified' in incoming()) || incoming().verified == false) &&
+                       !('verifiedPlan' in incoming()) &&
+                       !('verifiedUntil' in incoming()) &&
                        incoming().keys().hasAll(['uid', 'displayName', 'about', 'avatarColor', 'online', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['uid', 'displayName', 'about', 'photoUrl', 'avatarColor', 'online', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'displayName', 'about', 'photoUrl', 'avatarColor', 'online', 'verified', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
                        isValidPublicProfile(incoming());
 
-      allow update: if isOwner(userId) &&
-                       isValidId(userId) &&
+      allow update: if isValidId(userId) &&
                        isValidPublicProfile(incoming()) &&
                        incoming().uid == existing().uid &&
-                       incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'about', 'photoUrl', 'avatarColor', 'online', 'lastSeenAt', 'updatedAt']);
+                       incoming().createdAt == existing().createdAt && (
+                         (isOwner(userId) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'about', 'photoUrl', 'avatarColor', 'online', 'lastSeenAt', 'updatedAt'])) ||
+                         (isAdmin() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['verified', 'verifiedPlan', 'verifiedUntil', 'updatedAt']))
+                       );
 
       allow delete: if isOwner(userId) && isValidId(userId);
     }
@@ -506,6 +531,34 @@ service cloud.firestore {
                        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'priority', 'updatedAt']);
 
       allow delete: if isAdmin() && isValidId(announcementId);
+    }
+
+    // --- 7. VERIFIED BADGE PAYMENT REQUESTS (MSAKUZI HUB) ---
+    match /verificationRequests/{requestId} {
+      allow get: if isValidId(requestId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(requestId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().status == 'pending' &&
+                       !('reviewedBy' in incoming()) &&
+                       !('reviewedAt' in incoming()) &&
+                       incoming().keys().hasAll(['userId', 'userName', 'plan', 'amountTsh', 'amountUsdLabel', 'paymentRef', 'recipientName', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'userName', 'userEmail', 'plan', 'amountTsh', 'amountUsdLabel', 'paymentRef', 'recipientName', 'status', 'createdAt', 'updatedAt']) &&
+                       isValidVerificationRequest(incoming());
+
+      allow update: if isAdmin() &&
+                       isValidId(requestId) &&
+                       isValidVerificationRequest(incoming()) &&
+                       incoming().status in ['approved', 'rejected'] &&
+                       incoming().userId == existing().userId &&
+                       incoming().plan == existing().plan &&
+                       incoming().amountTsh == existing().amountTsh &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedBy', 'reviewedAt', 'updatedAt']);
+
+      allow delete: if isValidId(requestId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid && existing().status == 'pending'));
     }
   }
 }
