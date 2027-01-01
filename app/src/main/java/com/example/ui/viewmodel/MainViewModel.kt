@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.model.ActiveCallSession
+import com.example.data.model.Announcement
 import com.example.data.model.CallLog
 import com.example.data.model.Channel
 import com.example.data.model.Chat
@@ -17,6 +18,8 @@ import com.example.data.model.UserSettings
 import com.example.data.preferences.UserPreferences
 import com.example.data.repository.KuzChatRepository
 import com.example.data.util.UiState
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,7 +36,15 @@ class MainViewModel(
     private val repository: KuzChatRepository,
     private val preferences: UserPreferences,
     val currentUserId: String,
+    val currentUserEmail: String? = Firebase.auth.currentUser?.email,
 ) : ViewModel() {
+
+    companion object {
+        const val ADMIN_EMAIL = "msakuzihub@gmail.com"
+    }
+
+    val isAdmin: Boolean
+        get() = currentUserEmail.equals(ADMIN_EMAIL, ignoreCase = true)
 
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
@@ -158,6 +169,12 @@ class MainViewModel(
             .catch { emit(unwrapError("starred", it)) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
+    val announcementsState: StateFlow<UiState<List<Announcement>>> =
+        repository.observeAnnouncements(currentUserId)
+            .map<List<Announcement>, UiState<List<Announcement>>> { UiState.Success(it) }
+            .catch { emit(unwrapError("announcements", it)) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
     private fun unwrapError(tag: String, error: Throwable): UiState.Error {
         val fsError = generateSequence(error) { it.cause }
             .filterIsInstance<FirebaseFirestoreException>()
@@ -223,6 +240,27 @@ class MainViewModel(
         viewModelScope.launch {
             repository.deleteChannel(channelId)
                 .onSuccess { onDone() }
+                .onFailure { _toastMessage.value = it.localizedMessage }
+        }
+    }
+
+    // --- GLOBAL ANNOUNCEMENTS (ADMIN ONLY) ---
+    fun postAnnouncement(title: String, body: String, priority: String, onSuccess: () -> Unit = {}) {
+        viewModelScope.launch {
+            val authorName = myProfile()?.displayName ?: "Admin"
+            repository.postAnnouncement(authorName, title, body, priority)
+                .onSuccess {
+                    _toastMessage.value = "Announcement posted to all users"
+                    onSuccess()
+                }
+                .onFailure { _toastMessage.value = it.localizedMessage }
+        }
+    }
+
+    fun deleteAnnouncement(announcementId: String) {
+        viewModelScope.launch {
+            repository.deleteAnnouncement(announcementId)
+                .onSuccess { _toastMessage.value = "Announcement deleted" }
                 .onFailure { _toastMessage.value = it.localizedMessage }
         }
     }

@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddComment
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.Groups
@@ -83,6 +84,7 @@ import com.example.data.repository.KuzChatRepository
 import com.example.data.repository.signOut
 import com.example.data.util.UiState
 import com.example.ui.screens.ActiveCallScreen
+import com.example.ui.screens.AdminDashboardScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CallsTabScreen
 import com.example.ui.screens.ChannelDetailScreen
@@ -115,6 +117,7 @@ sealed interface KuzScreen {
     data class NewChat(val startInGroupMode: Boolean = false) : KuzScreen
     data object Starred : KuzScreen
     data object Settings : KuzScreen
+    data object AdminDashboard : KuzScreen
 }
 
 class MainActivity : ComponentActivity() {
@@ -200,6 +203,7 @@ private fun AuthenticatedKuzApp(
     val statusesState by mainViewModel.statusesState.collectAsStateWithLifecycle()
     val callsState by mainViewModel.callsState.collectAsStateWithLifecycle()
     val starredState by mainViewModel.starredState.collectAsStateWithLifecycle()
+    val announcementsState by mainViewModel.announcementsState.collectAsStateWithLifecycle()
     val toastMsg by mainViewModel.toastMessage.collectAsStateWithLifecycle()
     val activeCall by mainViewModel.activeCall.collectAsStateWithLifecycle()
 
@@ -363,8 +367,10 @@ private fun AuthenticatedKuzApp(
                 settings = mySettings,
                 currentThemeMode = themeMode,
                 currentWallpaper = wallpaperStyle,
+                isAdmin = mainViewModel.isAdmin,
                 onBack = { currentScreen = KuzScreen.Home },
                 onOpenSavedContacts = { currentScreen = KuzScreen.SavedContacts },
+                onOpenAdminPanel = { currentScreen = KuzScreen.AdminDashboard },
                 onUpdateProfile = { name, about -> mainViewModel.updateProfile(name, about) },
                 onSetThemeMode = { mainViewModel.setThemeMode(it) },
                 onSetWallpaper = { mainViewModel.setWallpaperStyle(it) },
@@ -375,6 +381,20 @@ private fun AuthenticatedKuzApp(
                     mainViewModel.setOfflineBeforeSignOut()
                     signOut(credentialManager, scope)
                 },
+            )
+        }
+
+        KuzScreen.AdminDashboard -> {
+            AdminDashboardScreen(
+                profilesState = profilesState,
+                channelsState = channelsState,
+                statusesState = statusesState,
+                announcementsState = announcementsState,
+                onBack = { currentScreen = KuzScreen.Home },
+                onPostAnnouncement = { title, body, priority, onSuccess ->
+                    mainViewModel.postAnnouncement(title, body, priority, onSuccess)
+                },
+                onDeleteAnnouncement = { id -> mainViewModel.deleteAnnouncement(id) },
             )
         }
 
@@ -450,6 +470,29 @@ private fun AuthenticatedKuzApp(
                                                 currentScreen = KuzScreen.Settings
                                             },
                                         )
+                                        if (mainViewModel.isAdmin) {
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        strings.adminPanel,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                    )
+                                                },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        Icons.Filled.AdminPanelSettings,
+                                                        null,
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                    )
+                                                },
+                                                onClick = {
+                                                    overflowExpanded = false
+                                                    currentScreen = KuzScreen.AdminDashboard
+                                                },
+                                                modifier = Modifier.testTag("overflow_admin_panel_item"),
+                                            )
+                                        }
                                     }
                                 }
                             },
@@ -545,6 +588,7 @@ private fun AuthenticatedKuzApp(
                                 0 -> ChatsTabScreen(
                                     currentUserId = currentUserId,
                                     chatsState = chatsState,
+                                    announcementsState = announcementsState,
                                     searchQuery = searchQuery,
                                     onSearchQueryChange = { searchQuery = it },
                                     onOpenChat = { chatId ->

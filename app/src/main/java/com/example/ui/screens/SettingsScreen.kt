@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.outlined.Contacts
 import androidx.compose.material.icons.outlined.Palette
@@ -61,8 +62,10 @@ fun SettingsScreen(
     settings: UserSettings?,
     currentThemeMode: String,
     currentWallpaper: String,
+    isAdmin: Boolean = false,
     onBack: () -> Unit,
     onOpenSavedContacts: () -> Unit,
+    onOpenAdminPanel: () -> Unit = {},
     onUpdateProfile: (displayName: String, about: String) -> Unit,
     onSetThemeMode: (String) -> Unit,
     onSetWallpaper: (String) -> Unit,
@@ -162,6 +165,38 @@ fun SettingsScreen(
             }
 
             HorizontalDivider(color = KuzTheme.colors.divider)
+
+            if (isAdmin) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenAdminPanel)
+                        .padding(horizontal = 20.dp, vertical = 16.dp)
+                        .testTag("settings_admin_panel_row"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AdminPanelSettings,
+                        contentDescription = strings.adminPanel,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = strings.adminPanel,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            text = strings.adminPanelSub,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                HorizontalDivider(color = KuzTheme.colors.divider)
+            }
 
             // Theme Mode
             SectionHeader(strings.theme)

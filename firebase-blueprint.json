@@ -198,6 +198,21 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["chatId", "messageId", "chatTitle", "senderName", "text", "messageType", "createdAt", "updatedAt"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Global broadcast announcement posted strictly by the app admin and readable by all signed-in users.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "priority": { "type": "string", "enum": ["info", "update", "important"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorId", "authorName", "title", "body", "priority", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -244,6 +259,10 @@
     "/statuses/{statusId}": {
       "schema": { "$ref": "#/entities/StatusUpdate" },
       "description": "Status updates feed (text, photo, video)."
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Global admin-only broadcast announcements visible to all signed-in users."
     }
   }
 }

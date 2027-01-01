@@ -2,6 +2,7 @@ package com.example.data.repository
 
 import android.content.Context
 import com.example.R
+import com.example.data.model.Announcement
 import com.example.data.model.CallLog
 import com.example.data.model.Channel
 import com.example.data.model.ChannelPost
@@ -268,6 +269,69 @@ class KuzChatRepository(
                 }
                 .logFirestoreErrors(currentUserId, OperationType.LIST, path)
         )
+    }
+
+    fun observeAnnouncements(currentUserId: String): Flow<List<Announcement>> = flow {
+        val path = "announcements"
+        emitAll(
+            db.collection(path)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(Announcement::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logFirestoreErrors(currentUserId, OperationType.LIST, path)
+        )
+    }
+
+    // --- GLOBAL ADMIN ANNOUNCEMENTS ---
+    suspend fun postAnnouncement(
+        authorName: String,
+        title: String,
+        body: String,
+        priority: String,
+    ): Result<Unit> {
+        var path = "announcements"
+        return try {
+            val uid = requireUserId()
+            val safeTitle = title.trim().take(100)
+            val safeBody = body.trim().take(1000)
+            val safePriority = if (priority in listOf("info", "update", "important")) priority else "info"
+            require(safeTitle.isNotEmpty()) { "Title is required" }
+            require(safeBody.isNotEmpty()) { "Message is required" }
+            val ref = db.collection("announcements").document()
+            path = ref.path
+            val payload = mapOf(
+                "authorId" to uid,
+                "authorName" to authorName.ifBlank { "Admin" }.take(80),
+                "title" to safeTitle,
+                "body" to safeBody,
+                "priority" to safePriority,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            ref.set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteAnnouncement(announcementId: String): Result<Unit> {
+        val path = "announcements/$announcementId"
+        return try {
+            requireUserId()
+            db.document(path).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
     }
 
     // --- SAVED CONTACTS / PHONE NUMBERS ---

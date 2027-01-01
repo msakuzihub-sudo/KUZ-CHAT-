@@ -183,6 +183,19 @@ data class StarredMessage(
     @ServerTimestamp val updatedAt: Timestamp? = null,
 )
 
+@Keep
+@IgnoreExtraProperties
+data class Announcement(
+    @DocumentId val id: String = "",
+    val authorId: String = "",
+    val authorName: String = "",
+    val title: String = "",
+    val body: String = "",
+    val priority: String = "info", // info | update | important
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
 data class ChatRowItem(
     val chat: Chat,
     val pref: ChatPref?,

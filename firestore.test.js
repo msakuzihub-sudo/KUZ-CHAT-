@@ -40,6 +40,7 @@ test("Unauthenticated users cannot read or write any collection", async () => {
   await assertFails(db.collection("users_public").get());
   await assertFails(db.collection("statuses").get());
   await assertFails(db.collection("channels").get());
+  await assertFails(db.collection("announcements").get());
   await assertFails(db.collection("chats").where("memberUids", "array-contains", ALICE).get());
   await assertFails(db.collection("users").doc(ALICE).get());
 });
@@ -237,4 +238,81 @@ test("Chats and messages enforce memberUids isolation", async () => {
       updatedAt: now,
     })
   );
+});
+
+test("Announcements: only verified admin can create/update/delete; all signed-in users can read", async () => {
+  const adminUid = "admin_msakuzi";
+  const adminDb = testEnv.authenticatedContext(adminUid, {
+    email: "msakuzihub@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const unverifiedAdminDb = testEnv.authenticatedContext("fake_admin", {
+    email: "msakuzihub@gmail.com",
+    email_verified: false,
+  }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB, {
+    email: "bob@example.com",
+    email_verified: true,
+  }).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  // Admin can create an announcement
+  await assertSucceeds(
+    adminDb.collection("announcements").doc("ann_1").set({
+      authorId: adminUid,
+      authorName: "Kuz Admin",
+      title: "Welcome Update",
+      body: "New features are now live for everyone on Kuz Chat!",
+      priority: "important",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Any signed-in user can read and list announcements
+  await assertSucceeds(bobDb.collection("announcements").doc("ann_1").get());
+  await assertSucceeds(bobDb.collection("announcements").get());
+
+  // Unverified email spoofing admin CANNOT create
+  await assertFails(
+    unverifiedAdminDb.collection("announcements").doc("ann_fake").set({
+      authorId: "fake_admin",
+      authorName: "Fake",
+      title: "Spoof",
+      body: "Should fail",
+      priority: "info",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Non-admin user CANNOT create, update, or delete
+  await assertFails(
+    bobDb.collection("announcements").doc("ann_bob").set({
+      authorId: BOB,
+      authorName: "Bob",
+      title: "Bob News",
+      body: "Unauthorized announcement",
+      priority: "info",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    bobDb.collection("announcements").doc("ann_1").update({
+      title: "Hijacked",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(bobDb.collection("announcements").doc("ann_1").delete());
+
+  // Admin can update and delete
+  await assertSucceeds(
+    adminDb.collection("announcements").doc("ann_1").update({
+      title: "Updated Welcome Notice",
+      priority: "update",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertSucceeds(adminDb.collection("announcements").doc("ann_1").delete());
 });

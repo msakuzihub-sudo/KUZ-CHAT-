@@ -20,6 +20,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PushPin
@@ -30,6 +32,11 @@ import androidx.compose.material.icons.outlined.GroupAdd
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -59,6 +66,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.model.Announcement
 import com.example.data.model.ChatRowItem
 import com.example.data.util.UiState
 import com.example.data.util.friendlyTimestamp
@@ -75,6 +83,7 @@ import com.example.ui.theme.LocalStrings
 fun ChatsTabScreen(
     currentUserId: String,
     chatsState: UiState<List<ChatRowItem>>,
+    announcementsState: UiState<List<Announcement>> = UiState.Success(emptyList()),
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
     onOpenChat: (String) -> Unit,
@@ -89,6 +98,11 @@ fun ChatsTabScreen(
     val strings = LocalStrings.current
     var activeFilter by remember { mutableStateOf("all") } // all | unread | groups
     var showArchived by remember { mutableStateOf(false) }
+    var dismissedAnnouncementId by remember { mutableStateOf<String?>(null) }
+    var showAllAnnouncementsDialog by remember { mutableStateOf(false) }
+
+    val announcements = (announcementsState as? UiState.Success)?.data.orEmpty()
+    val latestAnnouncement = announcements.firstOrNull()
 
     Column(modifier = Modifier.fillMaxSize()) {
         KuzSearchBar(
@@ -135,7 +149,7 @@ fun ChatsTabScreen(
             }
             is UiState.Error -> {
                 KuzEmptyState(
-                    title = "Hitilafu",
+                    title = "Error",
                     subtitle = chatsState.message,
                     iconContent = {
                         Icon(
@@ -168,6 +182,76 @@ fun ChatsTabScreen(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = 96.dp),
                 ) {
+                    if (latestAnnouncement != null &&
+                        latestAnnouncement.id != dismissedAnnouncementId &&
+                        searchQuery.isBlank() &&
+                        !showArchived
+                    ) {
+                        item(key = "announcement_banner_${latestAnnouncement.id}") {
+                            val isImportant = latestAnnouncement.priority == "important"
+                            val bannerContainer = if (isImportant) {
+                                MaterialTheme.colorScheme.errorContainer
+                            } else {
+                                MaterialTheme.colorScheme.primaryContainer
+                            }
+                            val bannerContent = if (isImportant) {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            } else {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            }
+                            Card(
+                                onClick = { showAllAnnouncementsDialog = true },
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = bannerContainer),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                                    .testTag("chats_announcement_banner"),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Campaign,
+                                        contentDescription = strings.allAnnouncements,
+                                        tint = bannerContent,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = latestAnnouncement.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = bannerContent,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = latestAnnouncement.body,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = bannerContent.copy(alpha = 0.88f),
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { dismissedAnnouncementId = latestAnnouncement.id },
+                                        modifier = Modifier.testTag("dismiss_announcement_banner"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = strings.dismiss,
+                                            tint = bannerContent,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     if (archivedRows.isNotEmpty() && searchQuery.isBlank()) {
                         item(key = "archived_banner") {
                             Surface(
@@ -285,6 +369,74 @@ fun ChatsTabScreen(
                 }
             }
         }
+    }
+
+    if (showAllAnnouncementsDialog && announcements.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { showAllAnnouncementsDialog = false },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Filled.Campaign,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(strings.allAnnouncements)
+                }
+            },
+            text = {
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    items(announcements, key = { "dlg_${it.id}" }) { ann ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (ann.priority == "important") {
+                                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLow
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = ann.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        text = friendlyTimestamp(ann.createdAt, strings.today, strings.yesterday),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Text(
+                                    text = ann.body,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAllAnnouncementsDialog = false }) {
+                    Text(strings.dismiss)
+                }
+            },
+        )
     }
 }
 
