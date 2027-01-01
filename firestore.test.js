@@ -436,3 +436,337 @@ test("Verification requests: users submit pending MSAKUZI HUB payment; only admi
     })
   );
 });
+
+test("Phone index and admin-banned scam numbers enforce uniqueness and ban blocking", async () => {
+  const adminUid = "admin_msakuzi";
+  const adminDb = testEnv.authenticatedContext(adminUid, {
+    email: "msakuzihub@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  // Alice claims +255712345678
+  await assertSucceeds(
+    aliceDb.collection("phoneIndex").doc("255712345678").set({
+      userId: ALICE,
+      phoneNumber: "+255712345678",
+      countryCode: "+255",
+      createdAt: now,
+    })
+  );
+
+  // Bob cannot delete Alice's phoneIndex entry or ban numbers
+  await assertFails(bobDb.collection("phoneIndex").doc("255712345678").delete());
+  await assertFails(
+    bobDb.collection("bannedNumbers").doc("255799000111").set({
+      digits: "255799000111",
+      phoneNumber: "+255799000111",
+      reason: "Fake ban",
+      bannedBy: BOB,
+      createdAt: now,
+    })
+  );
+
+  // Admin bans a scam number and deletes Alice's index if needed
+  await assertSucceeds(
+    adminDb.collection("bannedNumbers").doc("255799000111").set({
+      digits: "255799000111",
+      phoneNumber: "+255799000111",
+      reason: "Scam / Fraud",
+      bannedBy: adminUid,
+      originalUserId: BOB,
+      createdAt: now,
+    })
+  );
+
+  // Bob CANNOT register a banned scam number
+  await assertFails(
+    bobDb.collection("phoneIndex").doc("255799000111").set({
+      userId: BOB,
+      phoneNumber: "+255799000111",
+      countryCode: "+255",
+      createdAt: now,
+    })
+  );
+
+  // Admin can remove Alice's phoneIndex
+  await assertSucceeds(adminDb.collection("phoneIndex").doc("255712345678").delete());
+});
+
+test("Admin can suspend groups and suspended groups block new messages", async () => {
+  const adminUid = "admin_msakuzi";
+  const adminDb = testEnv.authenticatedContext(adminUid, {
+    email: "msakuzihub@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB).firestore();
+  const now = new Date(Date.now() - 4000);
+
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("grp_1").set({
+      chatType: "group",
+      title: "Community Group",
+      avatarColor: 0xFF008069,
+      memberUids: [ALICE, BOB],
+      adminUids: [ALICE],
+      createdBy: ALICE,
+      lastMessageText: "",
+      lastMessageType: "text",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Group owner cannot self-suspend
+  await assertFails(
+    aliceDb.collection("chats").doc("grp_1").update({
+      suspended: true,
+      suspendedReason: "Testing",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Admin can query groups and suspend grp_1
+  await assertSucceeds(adminDb.collection("chats").where("chatType", "==", "group").get());
+  await assertSucceeds(
+    adminDb.collection("chats").doc("grp_1").update({
+      suspended: true,
+      suspendedReason: "Violation of community guidelines",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Sending a message to a suspended group MUST fail
+  await assertFails(
+    bobDb.collection("chats").doc("grp_1").collection("messages").doc("msg_blocked").set({
+      chatId: "grp_1",
+      senderId: BOB,
+      senderName: "Bob",
+      memberUids: [ALICE, BOB],
+      text: "Hello?",
+      messageType: "text",
+      reactions: [],
+      readBy: [BOB],
+      deletedForEveryone: false,
+      edited: false,
+      createdAt: new Date(Date.now() - 500),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Admin unlocks group -> messages work again (including video messages)
+  await assertSucceeds(
+    adminDb.collection("chats").doc("grp_1").update({
+      suspended: false,
+      suspendedReason: "",
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("chats").doc("grp_1").collection("messages").doc("msg_vid").set({
+      chatId: "grp_1",
+      senderId: BOB,
+      senderName: "Bob",
+      memberUids: [ALICE, BOB],
+      text: "Check this clip",
+      messageType: "video",
+      attachmentUri: "kuzmedia://vid_123",
+      attachmentName: "clip.mp4",
+      attachmentMeta: "1.2 MB",
+      reactions: [],
+      readBy: [BOB],
+      deletedForEveryone: false,
+      edited: false,
+      createdAt: new Date(Date.now() - 200),
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+});
+
+test("Cloud media chunks and participant-only WebRTC call sessions", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  // Media upload & read
+  await assertSucceeds(
+    aliceDb.collection("media").doc("med_1").set({
+      ownerId: ALICE,
+      mediaType: "voice",
+      mimeType: "audio/mp4",
+      fileName: "vn_1.m4a",
+      chunkCount: 1,
+      totalBytes: 1024,
+      durationMs: 4200,
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("media").doc("med_1").collection("chunks").doc("0").set({
+      ownerId: ALICE,
+      index: 0,
+      data: "AAAA",
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(bobDb.collection("media").doc("med_1").collection("chunks").doc("0").get());
+  await assertFails(bobDb.collection("media").doc("med_1").delete());
+
+  // Call session isolation
+  await assertSucceeds(
+    aliceDb.collection("callSessions").doc("call_1").set({
+      callerId: ALICE,
+      callerName: "Alice",
+      callerAvatarColor: 0xFF008069,
+      calleeId: BOB,
+      calleeName: "Bob",
+      callType: "video",
+      status: "ringing",
+      offerSdp: "v=0",
+      offerType: "offer",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(bobDb.collection("callSessions").where("calleeId", "==", BOB).get());
+  await assertFails(charlieDb.collection("callSessions").doc("call_1").get());
+  await assertSucceeds(
+    bobDb.collection("callSessions").doc("call_1").update({
+      status: "accepted",
+      answerSdp: "v=0",
+      answerType: "answer",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("callSessions").doc("call_1").collection("callerCandidates").doc("c_0").set({
+      callerId: ALICE,
+      calleeId: BOB,
+      senderId: ALICE,
+      sdpMid: "0",
+      sdpMLineIndex: 0,
+      sdp: "candidate:1 1 UDP 2122252543 127.0.0.1 9999 typ host",
+      createdAt: new Date(Date.now() - 400),
+    })
+  );
+  await assertFails(charlieDb.collection("callSessions").doc("call_1").collection("callerCandidates").doc("c_0").get());
+});
+
+test("Verified users can post free announcements; unverified users cannot", async () => {
+  const bobDb = testEnv.authenticatedContext(BOB, { email: "bob@example.com", email_verified: true }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE, { email: "alice@example.com", email_verified: true }).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  // Seed Bob as verified and Alice as unverified
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("users_public").doc(BOB).set({
+      uid: BOB,
+      displayName: "Verified Bob",
+      about: "Business owner",
+      avatarColor: 0xFF008069,
+      online: true,
+      verified: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await ctx.firestore().collection("users_public").doc(ALICE).set({
+      uid: ALICE,
+      displayName: "Alice",
+      about: "Regular user",
+      avatarColor: 0xFF008069,
+      online: true,
+      verified: false,
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  // Unverified Alice CANNOT create announcement
+  await assertFails(
+    aliceDb.collection("announcements").doc("ann_alice").set({
+      authorId: ALICE,
+      authorName: "Alice",
+      authorVerified: false,
+      title: "Alice Promo",
+      body: "Should be blocked",
+      priority: "info",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Verified Bob CAN create announcement for free
+  await assertSucceeds(
+    bobDb.collection("announcements").doc("ann_bob_ok").set({
+      authorId: BOB,
+      authorName: "Verified Bob",
+      authorVerified: true,
+      title: "Big Sale!",
+      body: "50% off this weekend",
+      priority: "important",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Alice can read Bob's announcement, CANNOT delete it
+  await assertSucceeds(aliceDb.collection("announcements").doc("ann_bob_ok").get());
+  await assertFails(aliceDb.collection("announcements").doc("ann_bob_ok").delete());
+
+  // Verified Bob can delete his own announcement
+  await assertSucceeds(bobDb.collection("announcements").doc("ann_bob_ok").delete());
+});
+
+test("Multi-participant group calls and mesh signals enforce participantUids isolation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE).firestore();
+  const outsiderDb = testEnv.authenticatedContext("outsider_999").firestore();
+  const now = new Date(Date.now() - 2000);
+
+  // Alice starts a 3-person group video call with Bob and Charlie
+  await assertSucceeds(
+    aliceDb.collection("groupCalls").doc("gcall_1").set({
+      hostId: ALICE,
+      hostName: "Alice",
+      hostAvatarColor: 0xFF008069,
+      title: "Weekend Catchup",
+      callType: "video",
+      participantUids: [ALICE, BOB, CHARLIE],
+      joinedUids: [ALICE],
+      status: "active",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Invited participants can list and join; outsider is blocked
+  await assertSucceeds(bobDb.collection("groupCalls").where("participantUids", "array-contains", BOB).get());
+  await assertFails(outsiderDb.collection("groupCalls").doc("gcall_1").get());
+  await assertSucceeds(
+    bobDb.collection("groupCalls").doc("gcall_1").update({
+      joinedUids: [ALICE, BOB],
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Participant can send WebRTC mesh offer signal to another participant; outsider blocked
+  await assertSucceeds(
+    bobDb.collection("groupCalls").doc("gcall_1").collection("signals").doc("sig_1").set({
+      participantUids: [ALICE, BOB, CHARLIE],
+      fromUid: BOB,
+      toUid: ALICE,
+      signalType: "offer",
+      sdp: "v=0",
+      createdAt: new Date(Date.now() - 400),
+    })
+  );
+  await assertSucceeds(charlieDb.collection("groupCalls").doc("gcall_1").collection("signals").doc("sig_1").get());
+  await assertFails(outsiderDb.collection("groupCalls").doc("gcall_1").collection("signals").doc("sig_1").get());
+});
+
+

@@ -181,12 +181,25 @@ fun GetVerifiedScreen(
                                 append(".")
                             }
                         } else {
-                            "Show the blue verified checkmark next to your name across Chats, Groups, and Contacts."
+                            "Get the blue verified badge and post FREE announcements to all Kuz Chat users — exclusive to Verified members."
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = Color.White.copy(alpha = 0.92f),
                         textAlign = TextAlign.Center,
                     )
+                    Spacer(Modifier.height(10.dp))
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color.White.copy(alpha = 0.16f),
+                    ) {
+                        Text(
+                            text = "✓ Blue Badge   •   ✓ Free Global Announcements",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
                 }
             }
 

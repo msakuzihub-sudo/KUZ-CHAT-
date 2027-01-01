@@ -68,6 +68,7 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.model.Announcement
 import com.example.data.model.ChatRowItem
+import com.example.data.model.phoneMatchesQuery
 import com.example.data.util.UiState
 import com.example.data.util.friendlyTimestamp
 import com.example.ui.components.KuzAvatar
@@ -85,12 +86,16 @@ fun ChatsTabScreen(
     currentUserId: String,
     chatsState: UiState<List<ChatRowItem>>,
     announcementsState: UiState<List<Announcement>> = UiState.Success(emptyList()),
+    canPostAnnouncements: Boolean = false,
+    isAdmin: Boolean = false,
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
     onOpenChat: (String) -> Unit,
     onNewChatClick: () -> Unit,
     onNewGroupClick: () -> Unit,
     onOpenSelfChat: () -> Unit,
+    onOpenPostAnnouncement: () -> Unit = {},
+    onDeleteAnnouncement: (String) -> Unit = {},
     onTogglePin: (ChatRowItem) -> Unit,
     onToggleArchive: (ChatRowItem) -> Unit,
     onToggleMute: (ChatRowItem) -> Unit,
@@ -170,7 +175,8 @@ fun ChatsTabScreen(
                 val filtered = baseRows.filter { row ->
                     val matchSearch = searchQuery.isBlank() ||
                         row.displayTitle.contains(searchQuery, ignoreCase = true) ||
-                        row.chat.lastMessageText.contains(searchQuery, ignoreCase = true)
+                        row.chat.lastMessageText.contains(searchQuery, ignoreCase = true) ||
+                        phoneMatchesQuery(row.peerPhoneNumber, "", searchQuery)
                     val matchFilter = when (activeFilter) {
                         "unread" -> row.unreadIndicator
                         "groups" -> row.chat.chatType == "group"
@@ -405,40 +411,77 @@ fun ChatsTabScreen(
                                 modifier = Modifier.padding(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = ann.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Text(
+                                            text = friendlyTimestamp(ann.createdAt, strings.today, strings.yesterday),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = ann.authorName.ifBlank { "Kuz Member" },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                        if (ann.authorVerified) {
+                                            Spacer(Modifier.width(4.dp))
+                                            VerifiedBadge(size = 13.dp)
+                                        }
+                                        if (isAdmin || ann.authorId == currentUserId) {
+                                            Spacer(Modifier.weight(1f))
+                                            IconButton(
+                                                onClick = { onDeleteAnnouncement(ann.id) },
+                                                modifier = Modifier.testTag("delete_ann_dlg_${ann.id}"),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Delete,
+                                                    contentDescription = "Delete announcement",
+                                                    tint = MaterialTheme.colorScheme.error,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                        }
+                                    }
                                     Text(
-                                        text = ann.title,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    Text(
-                                        text = friendlyTimestamp(ann.createdAt, strings.today, strings.yesterday),
-                                        style = MaterialTheme.typography.labelSmall,
+                                        text = ann.body,
+                                        style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
-                                Text(
-                                    text = ann.body,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
                             }
                         }
                     }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showAllAnnouncementsDialog = false }) {
-                    Text(strings.dismiss)
-                }
-            },
-        )
-    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            showAllAnnouncementsDialog = false
+                            onOpenPostAnnouncement()
+                        },
+                        modifier = Modifier.testTag("dlg_post_announcement_btn"),
+                    ) {
+                        Text(if (canPostAnnouncements) "Post Free" else "Post (Verified)")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showAllAnnouncementsDialog = false }) {
+                        Text(strings.dismiss)
+                    }
+                },
+            )
+        }
 }
 
 @OptIn(ExperimentalFoundationApi::class)

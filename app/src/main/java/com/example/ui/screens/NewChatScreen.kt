@@ -54,6 +54,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.model.PublicProfile
 import com.example.data.model.SavedContact
+import com.example.data.model.phoneMatchesQuery
 import com.example.data.util.UiState
 import com.example.ui.components.KuzAvatar
 import com.example.ui.components.KuzSearchBar
@@ -85,14 +86,19 @@ fun NewChatScreen(
 
     val peers = (profilesState as? UiState.Success)?.data
         ?.filter { it.uid != currentUserId }
-        ?.filter { query.isBlank() || it.displayName.contains(query, ignoreCase = true) }
+        ?.filter {
+            query.isBlank() ||
+                it.displayName.contains(query, ignoreCase = true) ||
+                phoneMatchesQuery(it.phoneNumber, it.phoneDigits, query)
+        }
         .orEmpty()
 
     val savedContacts = (contactsState as? UiState.Success)?.data
         ?.filter {
             query.isBlank() ||
                 it.name.contains(query, ignoreCase = true) ||
-                it.phoneNumber.contains(query, ignoreCase = true)
+                it.phoneNumber.contains(query, ignoreCase = true) ||
+                phoneMatchesQuery(it.phoneNumber, "", query)
         }
         .orEmpty()
 
@@ -373,6 +379,14 @@ fun NewChatScreen(
                                         Spacer(Modifier.width(5.dp))
                                         VerifiedBadge(size = 16.dp)
                                     }
+                                }
+                                if (person.phoneNumber.isNotBlank()) {
+                                    Text(
+                                        person.phoneNumber,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                    )
                                 }
                                 Text(
                                     person.about,

@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Contacts
 import androidx.compose.material.icons.outlined.GroupAdd
@@ -84,6 +85,7 @@ import com.example.data.preferences.UserPreferences
 import com.example.data.repository.KuzChatRepository
 import com.example.data.repository.signOut
 import com.example.data.util.UiState
+import com.example.ui.components.PostAnnouncementDialog
 import com.example.ui.screens.ActiveCallScreen
 import com.example.ui.screens.AdminDashboardScreen
 import com.example.ui.screens.AuthScreen
@@ -94,7 +96,11 @@ import com.example.ui.screens.ChatInfoScreen
 import com.example.ui.screens.ChatsTabScreen
 import com.example.ui.screens.CommunitiesTabScreen
 import com.example.ui.screens.GetVerifiedScreen
+import com.example.ui.screens.GroupCallScreen
+import com.example.ui.screens.IncomingCallOverlay
+import com.example.ui.screens.IncomingGroupCallOverlay
 import com.example.ui.screens.NewChatScreen
+import com.example.ui.screens.PhoneSetupScreen
 import com.example.ui.screens.SavedContactsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StarredMessagesScreen
@@ -209,8 +215,15 @@ private fun AuthenticatedKuzApp(
     val announcementsState by mainViewModel.announcementsState.collectAsStateWithLifecycle()
     val myVerificationRequestsState by mainViewModel.myVerificationRequestsState.collectAsStateWithLifecycle()
     val allVerificationRequestsState by mainViewModel.allVerificationRequestsState.collectAsStateWithLifecycle()
+    val incomingCalls by mainViewModel.incomingCallsState.collectAsStateWithLifecycle()
+    val incomingGroupCalls by mainViewModel.incomingGroupCallsState.collectAsStateWithLifecycle()
+    val adminGroupsState by mainViewModel.adminGroupsState.collectAsStateWithLifecycle()
+    val bannedNumbersState by mainViewModel.bannedNumbersState.collectAsStateWithLifecycle()
+    val phoneSetupBusy by mainViewModel.phoneSetupBusy.collectAsStateWithLifecycle()
+    val phoneSetupError by mainViewModel.phoneSetupError.collectAsStateWithLifecycle()
     val toastMsg by mainViewModel.toastMessage.collectAsStateWithLifecycle()
     val activeCall by mainViewModel.activeCall.collectAsStateWithLifecycle()
+    val activeGroupCall by mainViewModel.activeGroupCall.collectAsStateWithLifecycle()
 
     LaunchedEffect(toastMsg) {
         toastMsg?.let {
@@ -224,19 +237,85 @@ private fun AuthenticatedKuzApp(
     var selectedTab by remember { mutableIntStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
     var overflowExpanded by remember { mutableStateOf(false) }
+    var showPostAnnouncementDialog by remember { mutableStateOf(false) }
 
     val allProfiles = (profilesState as? UiState.Success)?.data.orEmpty()
     val myProfile = allProfiles.firstOrNull { it.uid == currentUserId }
     val mySettings = (settingsState as? UiState.Success)?.data
     val allStarred = (starredState as? UiState.Success)?.data.orEmpty()
+    val canPostAnnouncements = mainViewModel.isAdmin || myProfile?.verified == true
 
-    // Full-screen Active Call overlay
+    // Mandatory Phone Number Registration right after Google Sign-In
+    if (profilesState is UiState.Success && myProfile != null && myProfile.phoneNumber.isBlank()) {
+        PhoneSetupScreen(
+            displayName = myProfile.displayName,
+            phoneWasBanned = myProfile.phoneBanned,
+            isSubmitting = phoneSetupBusy,
+            errorMessage = phoneSetupError,
+            onSavePhone = { cc, local -> mainViewModel.registerPhoneNumber(cc, local) },
+            onSignOut = {
+                mainViewModel.setOfflineBeforeSignOut()
+                signOut(credentialManager, scope)
+            },
+        )
+        return
+    }
+
+    // Full-screen Active 1-to-1 WebRTC Call overlay
     activeCall?.let { session ->
         ActiveCallScreen(
             session = session,
+            currentUserId = currentUserId,
             onEndCall = { duration -> mainViewModel.endCall(duration) },
         )
         return
+    }
+
+    // Full-screen Active Multi-Participant Group Call overlay
+    activeGroupCall?.let { session ->
+        GroupCallScreen(
+            session = session,
+            currentUserId = currentUserId,
+            allProfiles = allProfiles,
+            onLeaveCall = { duration -> mainViewModel.leaveGroupCall(duration) },
+        )
+        return
+    }
+
+    // Full-screen Incoming 1-to-1 Call ringing overlay
+    incomingCalls.firstOrNull()?.let { incoming ->
+        IncomingCallOverlay(
+            call = incoming,
+            onAccept = { mainViewModel.acceptIncomingCall(incoming) },
+            onDecline = { mainViewModel.declineIncomingCall(incoming) },
+        )
+        return
+    }
+
+    // Full-screen Incoming Group Call ringing overlay
+    incomingGroupCalls.firstOrNull()?.let { incomingGroup ->
+        IncomingGroupCallOverlay(
+            call = incomingGroup,
+            onJoin = { mainViewModel.joinGroupCall(incomingGroup) },
+            onDecline = { mainViewModel.declineGroupCall(incomingGroup) },
+        )
+        return
+    }
+
+    if (showPostAnnouncementDialog) {
+        PostAnnouncementDialog(
+            canPostFree = canPostAnnouncements,
+            onDismiss = { showPostAnnouncementDialog = false },
+            onPost = { title, body, priority ->
+                mainViewModel.postAnnouncement(title, body, priority) {
+                    showPostAnnouncementDialog = false
+                }
+            },
+            onOpenGetVerified = {
+                showPostAnnouncementDialog = false
+                currentScreen = KuzScreen.GetVerified
+            },
+        )
     }
 
     when (val screen = currentScreen) {
@@ -409,6 +488,8 @@ private fun AuthenticatedKuzApp(
                 statusesState = statusesState,
                 announcementsState = announcementsState,
                 verificationRequestsState = allVerificationRequestsState,
+                groupsState = adminGroupsState,
+                bannedNumbersState = bannedNumbersState,
                 onBack = { currentScreen = KuzScreen.Home },
                 onPostAnnouncement = { title, body, priority, onSuccess ->
                     mainViewModel.postAnnouncement(title, body, priority, onSuccess)
@@ -419,6 +500,14 @@ private fun AuthenticatedKuzApp(
                 onToggleUserVerified = { uid, currentlyVerified ->
                     mainViewModel.setUserVerifiedByAdmin(uid, !currentlyVerified)
                 },
+                onToggleGroupSuspended = { chatId, suspended, reason ->
+                    mainViewModel.setGroupSuspended(chatId, suspended, reason)
+                },
+                onDeleteGroup = { chatId -> mainViewModel.deleteChat(chatId) },
+                onBanPhoneNumber = { phone, reason, originalUserId ->
+                    mainViewModel.banScamPhoneNumber(phone, reason, originalUserId)
+                },
+                onUnbanPhoneNumber = { digits -> mainViewModel.unbanPhoneNumber(digits) },
             )
         }
 
@@ -485,6 +574,20 @@ private fun AuthenticatedKuzApp(
                                                 overflowExpanded = false
                                                 currentScreen = KuzScreen.Starred
                                             },
+                                        )
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    if (canPostAnnouncements) "Post Announcement (Free)"
+                                                    else "Post Announcement (Verified)"
+                                                )
+                                            },
+                                            leadingIcon = { Icon(Icons.Outlined.Campaign, null) },
+                                            onClick = {
+                                                overflowExpanded = false
+                                                showPostAnnouncementDialog = true
+                                            },
+                                            modifier = Modifier.testTag("overflow_post_announcement_item"),
                                         )
                                         DropdownMenuItem(
                                             text = { Text(strings.getVerified) },
@@ -628,6 +731,8 @@ private fun AuthenticatedKuzApp(
                                     currentUserId = currentUserId,
                                     chatsState = chatsState,
                                     announcementsState = announcementsState,
+                                    canPostAnnouncements = canPostAnnouncements,
+                                    isAdmin = mainViewModel.isAdmin,
                                     searchQuery = searchQuery,
                                     onSearchQueryChange = { searchQuery = it },
                                     onOpenChat = { chatId ->
@@ -648,6 +753,8 @@ private fun AuthenticatedKuzApp(
                                             }
                                         }
                                     },
+                                    onOpenPostAnnouncement = { showPostAnnouncementDialog = true },
+                                    onDeleteAnnouncement = { mainViewModel.deleteAnnouncement(it) },
                                     onTogglePin = { mainViewModel.togglePin(it.chat.id, it.pref) },
                                     onToggleArchive = { mainViewModel.toggleArchive(it.chat.id, it.pref) },
                                     onToggleMute = { mainViewModel.toggleMute(it.chat.id, it.pref) },
@@ -696,6 +803,9 @@ private fun AuthenticatedKuzApp(
                                     onOpenSavedContacts = { currentScreen = KuzScreen.SavedContacts },
                                     onStartCall = { peerId, peerName, color, type ->
                                         mainViewModel.startCall(peerId, peerName, color, type)
+                                    },
+                                    onStartGroupCall = { title, uids, type ->
+                                        mainViewModel.startGroupCall(title, uids, type)
                                     },
                                     onDeleteCall = { mainViewModel.deleteCall(it) },
                                 )

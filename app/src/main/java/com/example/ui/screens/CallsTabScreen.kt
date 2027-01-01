@@ -40,6 +40,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.model.CallLog
 import com.example.data.model.PublicProfile
@@ -61,10 +71,12 @@ fun CallsTabScreen(
     contactsState: UiState<List<SavedContact>>,
     onOpenSavedContacts: () -> Unit,
     onStartCall: (peerId: String, peerName: String, peerAvatarColor: Long, callType: String) -> Unit,
+    onStartGroupCall: (title: String, participantUids: List<String>, callType: String) -> Unit = { _, _, _ -> },
     onDeleteCall: (String) -> Unit,
 ) {
     val strings = LocalStrings.current
     var showContactPicker by remember { mutableStateOf(false) }
+    var showGroupCallPicker by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -98,6 +110,41 @@ fun CallsTabScreen(
                     Text(strings.createCallLink, style = MaterialTheme.typography.titleMedium)
                     Text(
                         strings.createCallLinkSub,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
+        item(key = "create_group_call") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showGroupCallPicker = true }
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .testTag("start_group_call_row"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Filled.Groups,
+                            contentDescription = "New group call",
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("New group call (2+ people)", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Pick multiple contacts for a voice or video call",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -331,6 +378,150 @@ fun CallsTabScreen(
                         }) {
                             Icon(Icons.Filled.Videocam, strings.videoCall, tint = MaterialTheme.colorScheme.primary)
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showGroupCallPicker) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val peers = (profilesState as? UiState.Success)?.data
+            ?.filter { it.uid != currentUserId }
+            .orEmpty()
+        val selectedUids = remember { mutableStateListOf<String>() }
+        var groupCallTitle by remember { mutableStateOf("") }
+
+        ModalBottomSheet(onDismissRequest = { showGroupCallPicker = false }, sheetState = sheetState) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "New group call",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = "Select 1 to 7 contacts to call together (max 8 participants including you).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = groupCallTitle,
+                    onValueChange = { if (it.length <= 60) groupCallTitle = it },
+                    label = { Text("Call name (optional)") },
+                    placeholder = { Text("e.g. Family Catchup") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("group_call_title_input"),
+                )
+                if (peers.isEmpty()) {
+                    Text(
+                        text = strings.noContactsFound,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 20.dp),
+                    )
+                } else {
+                    LazyColumn(modifier = Modifier.fillMaxWidth().height(260.dp)) {
+                        items(peers, key = { "gc_${it.uid}" }) { person ->
+                            val isChecked = selectedUids.contains(person.uid)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        if (isChecked) {
+                                            selectedUids.remove(person.uid)
+                                        } else if (selectedUids.size < 7) {
+                                            selectedUids.add(person.uid)
+                                        }
+                                    }
+                                    .padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                KuzAvatar(
+                                    name = person.displayName,
+                                    colorLong = person.avatarColor,
+                                    photoUrl = person.photoUrl,
+                                    size = 44.dp,
+                                    showOnlineDot = person.online,
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(person.displayName, style = MaterialTheme.typography.titleSmall)
+                                    if (person.phoneNumber.isNotBlank()) {
+                                        Text(
+                                            person.phoneNumber,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                }
+                                Checkbox(
+                                    checked = isChecked,
+                                    onCheckedChange = { checked ->
+                                        if (checked && selectedUids.size < 7) {
+                                            if (!selectedUids.contains(person.uid)) selectedUids.add(person.uid)
+                                        } else {
+                                            selectedUids.remove(person.uid)
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            if (selectedUids.isNotEmpty()) {
+                                val fallbackName = if (selectedUids.size == 1) {
+                                    peers.firstOrNull { it.uid == selectedUids[0] }?.displayName ?: "Voice Call"
+                                } else "Group Audio Call (${selectedUids.size + 1})"
+                                showGroupCallPicker = false
+                                onStartGroupCall(
+                                    groupCallTitle.trim().ifBlank { fallbackName },
+                                    selectedUids.toList(),
+                                    "voice",
+                                )
+                            }
+                        },
+                        enabled = selectedUids.isNotEmpty(),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f).height(50.dp).testTag("start_group_audio_call_btn"),
+                    ) {
+                        Icon(Icons.Filled.Call, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Audio (${selectedUids.size + 1})")
+                    }
+                    Button(
+                        onClick = {
+                            if (selectedUids.isNotEmpty()) {
+                                val fallbackName = if (selectedUids.size == 1) {
+                                    peers.firstOrNull { it.uid == selectedUids[0] }?.displayName ?: "Video Call"
+                                } else "Group Video Call (${selectedUids.size + 1})"
+                                showGroupCallPicker = false
+                                onStartGroupCall(
+                                    groupCallTitle.trim().ifBlank { fallbackName },
+                                    selectedUids.toList(),
+                                    "video",
+                                )
+                            }
+                        },
+                        enabled = selectedUids.isNotEmpty(),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f).height(50.dp).testTag("start_group_video_call_btn"),
+                    ) {
+                        Icon(Icons.Filled.Videocam, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Video (${selectedUids.size + 1})")
                     }
                 }
             }

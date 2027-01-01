@@ -62,31 +62,39 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import android.widget.Toast
 import coil.compose.AsyncImage
+import com.example.data.media.CloudMediaManager
 import com.example.data.model.Channel
 import com.example.data.model.PublicProfile
 import com.example.data.model.StatusUpdate
 import com.example.data.util.UiState
 import com.example.data.util.friendlyTimestamp
 import com.example.ui.components.KuzAvatar
+import com.example.ui.components.KuzCloudImage
+import com.example.ui.components.KuzCloudVideoPlayer
 import com.example.ui.components.SectionHeader
 import com.example.ui.theme.KuzTheme
 import com.example.ui.theme.LocalStrings
 import com.example.ui.theme.StatusPaletteHex
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -457,14 +465,18 @@ fun UpdatesTabScreen(
     }
 
     if (showComposer) {
+        val context = LocalContext.current
+        val scope = rememberCoroutineScope()
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         var text by remember(composerStatusType, composerMediaUri) { mutableStateOf("") }
         var selectedHex by remember { mutableStateOf(StatusPaletteHex.first()) }
+        var isUploading by remember { mutableStateOf(false) }
+        var uploadProgress by remember { mutableFloatStateOf(0f) }
         val bgColor = parseHexColor(selectedHex)
         val hasMedia = composerStatusType != "text" && !composerMediaUri.isNullOrBlank()
 
         ModalBottomSheet(
-            onDismissRequest = { showComposer = false },
+            onDismissRequest = { if (!isUploading) showComposer = false },
             sheetState = sheetState,
         ) {
             Column(
@@ -555,26 +567,63 @@ fun UpdatesTabScreen(
                     value = text,
                     onValueChange = { if (it.length <= 700) text = it },
                     placeholder = { Text(strings.statusPlaceholder) },
+                    enabled = !isUploading,
                     modifier = Modifier.fillMaxWidth().testTag("status_text_input"),
                     shape = RoundedCornerShape(16.dp),
                     maxLines = 4,
                 )
+                if (isUploading) {
+                    Spacer(Modifier.height(10.dp))
+                    LinearProgressIndicator(
+                        progress = { uploadProgress.coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = if (composerStatusType == "video") "Uploading video status..." else "Uploading photo status...",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 Spacer(Modifier.height(14.dp))
                 Button(
                     onClick = {
-                        if (hasMedia || text.isNotBlank()) {
-                            val caption = text.trim().ifBlank {
-                                if (composerStatusType == "video") "Video status" else "Photo status"
-                            }
-                            onPostStatus(caption, selectedHex, composerStatusType, composerMediaUri)
+                        if (!hasMedia && text.isBlank()) return@Button
+                        val caption = text.trim().ifBlank {
+                            if (composerStatusType == "video") "Video status" else "Photo status"
+                        }
+                        if (!hasMedia) {
+                            onPostStatus(caption, selectedHex, "text", null)
                             showComposer = false
+                        } else {
+                            val localUri = runCatching { Uri.parse(composerMediaUri) }.getOrNull() ?: return@Button
+                            scope.launch {
+                                isUploading = true
+                                uploadProgress = 0.1f
+                                val res = if (composerStatusType == "video") {
+                                    CloudMediaManager.uploadVideo(context, localUri) { uploadProgress = it }
+                                } else {
+                                    CloudMediaManager.uploadPhoto(context, localUri) { uploadProgress = it }
+                                }
+                                isUploading = false
+                                res.onSuccess { uploaded ->
+                                    onPostStatus(caption, selectedHex, composerStatusType, uploaded.kuzUri)
+                                    showComposer = false
+                                }.onFailure { err ->
+                                    Toast.makeText(
+                                        context,
+                                        err.localizedMessage ?: "Failed to upload status media",
+                                        Toast.LENGTH_LONG,
+                                    ).show()
+                                }
+                            }
                         }
                     },
-                    enabled = hasMedia || text.isNotBlank(),
+                    enabled = !isUploading && (hasMedia || text.isNotBlank()),
                     shape = RoundedCornerShape(24.dp),
                     modifier = Modifier.fillMaxWidth().height(50.dp).testTag("post_status_button"),
                 ) {
-                    Text(strings.postStatus)
+                    Text(if (isUploading) "Uploading..." else strings.postStatus)
                 }
             }
         }
@@ -809,25 +858,20 @@ private fun StatusViewerOverlay(
             .clickable { onDismiss() }
             .windowInsetsPadding(WindowInsets.safeDrawing),
     ) {
-        // Media layer
+        // Media layer (downloads & caches kuzmedia:// cloud media across devices!)
         if (status.statusType == "photo" && status.attachmentUri.isNotBlank()) {
-            AsyncImage(
-                model = status.attachmentUri,
+            KuzCloudImage(
+                uriString = status.attachmentUri,
                 contentDescription = status.text,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize(),
             )
         } else if (status.statusType == "video" && status.attachmentUri.isNotBlank()) {
-            AndroidView(
-                factory = { ctx ->
-                    VideoView(ctx).apply {
-                        setVideoURI(Uri.parse(status.attachmentUri))
-                        setOnPreparedListener { mp ->
-                            mp.isLooping = true
-                            start()
-                        }
-                    }
-                },
+            KuzCloudVideoPlayer(
+                uriString = status.attachmentUri,
+                autoPlay = true,
+                looping = true,
+                showControls = false,
                 modifier = Modifier.fillMaxSize(),
             )
         }

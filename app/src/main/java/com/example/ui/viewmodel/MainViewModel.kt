@@ -4,12 +4,16 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.model.ActiveCallSession
+import com.example.data.model.ActiveGroupCall
 import com.example.data.model.Announcement
+import com.example.data.model.BannedNumber
 import com.example.data.model.CallLog
+import com.example.data.model.CallSession
 import com.example.data.model.Channel
 import com.example.data.model.Chat
 import com.example.data.model.ChatPref
 import com.example.data.model.ChatRowItem
+import com.example.data.model.GroupCallSession
 import com.example.data.model.PublicProfile
 import com.example.data.model.SavedContact
 import com.example.data.model.StarredMessage
@@ -53,6 +57,17 @@ class MainViewModel(
 
     private val _activeCall = MutableStateFlow<ActiveCallSession?>(null)
     val activeCall: StateFlow<ActiveCallSession?> = _activeCall.asStateFlow()
+
+    private val _activeGroupCall = MutableStateFlow<ActiveGroupCall?>(null)
+    val activeGroupCall: StateFlow<ActiveGroupCall?> = _activeGroupCall.asStateFlow()
+
+    private val _dismissedGroupCallIds = MutableStateFlow<Set<String>>(emptySet())
+
+    private val _phoneSetupBusy = MutableStateFlow(false)
+    val phoneSetupBusy: StateFlow<Boolean> = _phoneSetupBusy.asStateFlow()
+
+    private val _phoneSetupError = MutableStateFlow<String?>(null)
+    val phoneSetupError: StateFlow<String?> = _phoneSetupError.asStateFlow()
 
     init {
         viewModelScope.launch {
@@ -143,6 +158,7 @@ class MainViewModel(
                             peerOnline = peer?.online ?: false,
                             peerUid = peerUid,
                             peerVerified = peer?.verified ?: false,
+                            peerPhoneNumber = peer?.phoneNumber.orEmpty(),
                             unreadIndicator = unread,
                         )
                     }.sortedWith(
@@ -191,6 +207,53 @@ class MainViewModel(
                 .catch { emit(unwrapError("allVerificationRequests", it)) }
         } else {
             flowOf<UiState<List<VerificationRequest>>>(UiState.Success(emptyList()))
+        }).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    val incomingCallsState: StateFlow<List<CallSession>> =
+        repository.observeIncomingCalls(currentUserId)
+            .catch { error ->
+                val fsError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (fsError == null && error is CancellationException) throw error
+                emit(emptyList())
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    private val activeGroupCallsState: StateFlow<List<GroupCallSession>> =
+        repository.observeActiveGroupCalls(currentUserId)
+            .catch { error ->
+                val fsError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (fsError == null && error is CancellationException) throw error
+                emit(emptyList())
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val incomingGroupCallsState: StateFlow<List<GroupCallSession>> =
+        combine(activeGroupCallsState, _dismissedGroupCallIds) { calls, dismissed ->
+            calls.filter { call ->
+                currentUserId !in call.joinedUids && call.id !in dismissed
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val adminGroupsState: StateFlow<UiState<List<Chat>>> =
+        (if (isAdmin) {
+            repository.observeAllGroupsForAdmin(currentUserId)
+                .map<List<Chat>, UiState<List<Chat>>> { UiState.Success(it) }
+                .catch { emit(unwrapError("adminGroups", it)) }
+        } else {
+            flowOf<UiState<List<Chat>>>(UiState.Success(emptyList()))
+        }).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    val bannedNumbersState: StateFlow<UiState<List<BannedNumber>>> =
+        (if (isAdmin) {
+            repository.observeBannedNumbers(currentUserId)
+                .map<List<BannedNumber>, UiState<List<BannedNumber>>> { UiState.Success(it) }
+                .catch { emit(unwrapError("bannedNumbers", it)) }
+        } else {
+            flowOf<UiState<List<BannedNumber>>>(UiState.Success(emptyList()))
         }).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
     private fun unwrapError(tag: String, error: Throwable): UiState.Error {
@@ -262,11 +325,12 @@ class MainViewModel(
         }
     }
 
-    // --- GLOBAL ANNOUNCEMENTS (ADMIN ONLY) ---
+    // --- GLOBAL ANNOUNCEMENTS (ADMIN & VERIFIED USERS FREE PERK) ---
     fun postAnnouncement(title: String, body: String, priority: String, onSuccess: () -> Unit = {}) {
         viewModelScope.launch {
-            val authorName = myProfile()?.displayName ?: "Admin"
-            repository.postAnnouncement(authorName, title, body, priority)
+            val authorName = myProfile()?.displayName ?: if (isAdmin) "Admin" else "Kuz User"
+            val authorVerified = isAdmin || (myProfile()?.verified == true)
+            repository.postAnnouncement(authorName, title, body, priority, authorVerified = authorVerified)
                 .onSuccess {
                     _toastMessage.value = "Announcement posted to all users"
                     onSuccess()
@@ -427,25 +491,222 @@ class MainViewModel(
         }
     }
 
+    // --- PHONE REGISTRATION ---
+    fun registerPhoneNumber(countryCode: String, localNumber: String) {
+        viewModelScope.launch {
+            _phoneSetupBusy.value = true
+            _phoneSetupError.value = null
+            val oldDigits = myProfile()?.phoneDigits.orEmpty()
+            repository.registerPhoneNumber(countryCode, localNumber, oldDigits)
+                .onSuccess { e164 ->
+                    _toastMessage.value = "Phone linked: $e164"
+                }
+                .onFailure { err ->
+                    _phoneSetupError.value = err.localizedMessage ?: "Failed to link phone number."
+                }
+            _phoneSetupBusy.value = false
+        }
+    }
+
+    fun clearPhoneSetupError() {
+        _phoneSetupError.value = null
+    }
+
+    // --- ADMIN MODERATION: GROUPS & SCAM NUMBERS ---
+    fun setGroupSuspended(chatId: String, suspended: Boolean, reason: String) {
+        viewModelScope.launch {
+            repository.setGroupSuspended(chatId, suspended, reason)
+                .onSuccess {
+                    _toastMessage.value = if (suspended) "Group suspended" else "Group unlocked"
+                }
+                .onFailure { _toastMessage.value = it.localizedMessage }
+        }
+    }
+
+    fun banScamPhoneNumber(phoneInput: String, reason: String, originalUserId: String? = null) {
+        viewModelScope.launch {
+            repository.banScamPhoneNumber(phoneInput, reason, originalUserId)
+                .onSuccess { _toastMessage.value = "Number banned & removed" }
+                .onFailure { _toastMessage.value = it.localizedMessage }
+        }
+    }
+
+    fun unbanPhoneNumber(digits: String) {
+        viewModelScope.launch {
+            repository.unbanPhoneNumber(digits)
+                .onSuccess { _toastMessage.value = "Number unbanned" }
+                .onFailure { _toastMessage.value = it.localizedMessage }
+        }
+    }
+
+    // --- REAL WEBRTC CALLING ---
     fun startCall(peerId: String, peerName: String, peerAvatarColor: Long, callType: String) {
+        if (peerId.isBlank() || peerId == currentUserId) {
+            _toastMessage.value = "Cannot call this contact."
+            return
+        }
+        val knownPeers = (profilesState.value as? UiState.Success)?.data.orEmpty()
+        if (knownPeers.none { it.uid == peerId }) {
+            _toastMessage.value = "This contact isn't on Kuz Chat yet — use the dial button."
+            return
+        }
+        viewModelScope.launch {
+            val me = myProfile()
+            repository.createCallSession(
+                callerName = me?.displayName ?: "Kuz User",
+                callerAvatarColor = me?.avatarColor ?: 0xFF008069L,
+                calleeId = peerId,
+                calleeName = peerName,
+                callType = callType,
+            ).onSuccess { callId ->
+                _activeCall.value = ActiveCallSession(
+                    callId = callId,
+                    callerId = currentUserId,
+                    calleeId = peerId,
+                    peerId = peerId,
+                    peerName = peerName,
+                    peerAvatarColor = peerAvatarColor,
+                    callType = callType,
+                    outgoing = true,
+                )
+            }.onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Unable to start call"
+            }
+        }
+    }
+
+    fun acceptIncomingCall(call: CallSession) {
         _activeCall.value = ActiveCallSession(
-            peerId = peerId,
-            peerName = peerName,
-            peerAvatarColor = peerAvatarColor,
-            callType = callType,
+            callId = call.id,
+            callerId = call.callerId,
+            calleeId = call.calleeId,
+            peerId = call.callerId,
+            peerName = call.callerName,
+            peerAvatarColor = call.callerAvatarColor,
+            callType = call.callType,
+            outgoing = false,
         )
+    }
+
+    fun declineIncomingCall(call: CallSession) {
+        viewModelScope.launch {
+            repository.updateCallSessionStatus(call.id, "declined")
+            repository.logCall(
+                peerId = call.callerId,
+                peerName = call.callerName,
+                peerAvatarColor = call.callerAvatarColor,
+                callType = call.callType,
+                direction = "incoming",
+                durationSeconds = 0L,
+                status = "declined",
+            )
+        }
     }
 
     fun endCall(durationSeconds: Long) {
         val session = _activeCall.value ?: return
         _activeCall.value = null
         viewModelScope.launch {
+            repository.updateCallSessionStatus(session.callId, "ended")
             repository.logCall(
                 peerId = session.peerId,
                 peerName = session.peerName,
                 peerAvatarColor = session.peerAvatarColor,
                 callType = session.callType,
-                direction = "outgoing",
+                direction = if (session.outgoing) "outgoing" else "incoming",
+                durationSeconds = durationSeconds,
+                status = if (durationSeconds > 0) "completed" else "missed",
+            )
+        }
+    }
+
+    // --- MULTI-PARTICIPANT GROUP CALLS ---
+    fun startGroupCall(title: String, inviteeUids: List<String>, callType: String) {
+        val distinctInvitees = inviteeUids.filter { it.isNotBlank() && it != currentUserId }.distinct().take(7)
+        if (distinctInvitees.isEmpty()) {
+            _toastMessage.value = "Select at least 1 contact to start a group call."
+            return
+        }
+        viewModelScope.launch {
+            val me = myProfile()
+            val safeType = if (callType == "video") "video" else "voice"
+            val participantUids = (listOf(currentUserId) + distinctInvitees).distinct().take(8)
+            val safeTitle = title.trim().ifBlank { "Group ${if (safeType == "video") "Video" else "Audio"} Call" }.take(80)
+            repository.createGroupCall(
+                hostName = me?.displayName ?: "Kuz User",
+                hostAvatarColor = me?.avatarColor ?: 0xFF008069L,
+                title = safeTitle,
+                inviteeUids = distinctInvitees,
+                callType = safeType,
+            ).onSuccess { callId ->
+                _activeGroupCall.value = ActiveGroupCall(
+                    callId = callId,
+                    hostId = currentUserId,
+                    title = safeTitle,
+                    callType = safeType,
+                    participantUids = participantUids,
+                )
+            }.onFailure { err ->
+                _toastMessage.value = err.localizedMessage ?: "Unable to start group call"
+            }
+        }
+    }
+
+    fun joinGroupCall(call: GroupCallSession) {
+        _dismissedGroupCallIds.value = _dismissedGroupCallIds.value + call.id
+        viewModelScope.launch {
+            repository.joinGroupCall(call.id)
+                .onSuccess {
+                    _activeGroupCall.value = ActiveGroupCall(
+                        callId = call.id,
+                        hostId = call.hostId,
+                        title = call.title.ifBlank { "Group Call" },
+                        callType = call.callType,
+                        participantUids = call.participantUids,
+                    )
+                }
+                .onFailure { err ->
+                    _toastMessage.value = err.localizedMessage ?: "Unable to join group call"
+                }
+        }
+    }
+
+    fun declineGroupCall(call: GroupCallSession) {
+        _dismissedGroupCallIds.value = _dismissedGroupCallIds.value + call.id
+        viewModelScope.launch {
+            repository.logCall(
+                peerId = call.hostId.ifBlank { currentUserId },
+                peerName = call.title.ifBlank { "Group Call" },
+                peerAvatarColor = call.hostAvatarColor,
+                callType = call.callType,
+                direction = "incoming",
+                durationSeconds = 0L,
+                status = "declined",
+            )
+        }
+    }
+
+    fun leaveGroupCall(durationSeconds: Long) {
+        val session = _activeGroupCall.value ?: return
+        _activeGroupCall.value = null
+        _dismissedGroupCallIds.value = _dismissedGroupCallIds.value + session.callId
+        viewModelScope.launch {
+            val currentJoined = activeGroupCallsState.value
+                .firstOrNull { it.id == session.callId }
+                ?.joinedUids
+                ?.takeIf { it.isNotEmpty() }
+                ?: listOf(currentUserId)
+            repository.leaveOrEndGroupCall(
+                callId = session.callId,
+                hostId = session.hostId,
+                currentJoined = currentJoined,
+            )
+            repository.logCall(
+                peerId = session.hostId.ifBlank { currentUserId },
+                peerName = session.title.ifBlank { "Group Call" },
+                peerAvatarColor = 0xFF008069L,
+                callType = session.callType,
+                direction = if (session.hostId == currentUserId) "outgoing" else "incoming",
                 durationSeconds = durationSeconds,
                 status = if (durationSeconds > 0) "completed" else "missed",
             )

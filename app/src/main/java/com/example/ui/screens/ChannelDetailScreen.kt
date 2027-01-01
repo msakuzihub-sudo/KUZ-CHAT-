@@ -47,34 +47,41 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
+import android.widget.Toast
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
+import com.example.data.media.CloudMediaManager
 import com.example.data.model.Channel
 import com.example.data.model.ChannelPost
 import com.example.data.model.PublicProfile
 import com.example.data.util.UiState
 import com.example.data.util.friendlyTimestamp
 import com.example.ui.components.KuzAvatar
+import com.example.ui.components.KuzCloudImage
+import com.example.ui.components.KuzCloudVideoPlayer
 import com.example.ui.components.KuzEmptyState
 import com.example.ui.theme.KuzTheme
 import com.example.ui.theme.LocalStrings
 import com.example.ui.viewmodel.ChannelDetailViewModel
+import kotlinx.coroutines.launch
 
 private val ChannelReactions = listOf("👍", "❤️", "🔥", "😂", "👏")
 
@@ -90,22 +97,39 @@ fun ChannelDetailScreen(
     val postsUi by viewModel.postsState.collectAsStateWithLifecycle()
     val errorBanner by viewModel.errorBanner.collectAsStateWithLifecycle()
 
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val isAdmin = channel.adminUids.contains(viewModel.currentUserId)
     val isFollowing = channel.followerUids.contains(viewModel.currentUserId)
     var postText by remember { mutableStateOf("") }
+    var uploadLabel by remember { mutableStateOf<String?>(null) }
+    var uploadProgress by remember { mutableFloatStateOf(0f) }
 
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri != null) {
-            viewModel.postUpdate(
-                channel = channel,
-                authorName = myProfile?.displayName ?: "Admin",
-                text = postText,
-                postType = "image",
-                attachmentUri = uri.toString(),
-            )
+            val caption = postText
             postText = ""
+            scope.launch {
+                uploadLabel = "Uploading photo..."
+                uploadProgress = 0.2f
+                CloudMediaManager.uploadPhoto(context, uri) { uploadProgress = it }
+                    .onSuccess { uploaded ->
+                        viewModel.postUpdate(
+                            channel = channel,
+                            authorName = myProfile?.displayName ?: "Admin",
+                            text = caption,
+                            postType = "image",
+                            attachmentUri = uploaded.kuzUri,
+                        )
+                    }
+                    .onFailure { err ->
+                        Toast.makeText(context, err.localizedMessage ?: "Failed to upload photo", Toast.LENGTH_LONG).show()
+                    }
+                uploadLabel = null
+                uploadProgress = 0f
+            }
         }
     }
 
@@ -113,14 +137,27 @@ fun ChannelDetailScreen(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri != null) {
-            viewModel.postUpdate(
-                channel = channel,
-                authorName = myProfile?.displayName ?: "Admin",
-                text = postText,
-                postType = "video",
-                attachmentUri = uri.toString(),
-            )
+            val caption = postText
             postText = ""
+            scope.launch {
+                uploadLabel = "Uploading video..."
+                uploadProgress = 0.05f
+                CloudMediaManager.uploadVideo(context, uri) { uploadProgress = it }
+                    .onSuccess { uploaded ->
+                        viewModel.postUpdate(
+                            channel = channel,
+                            authorName = myProfile?.displayName ?: "Admin",
+                            text = caption,
+                            postType = "video",
+                            attachmentUri = uploaded.kuzUri,
+                        )
+                    }
+                    .onFailure { err ->
+                        Toast.makeText(context, err.localizedMessage ?: "Failed to upload video", Toast.LENGTH_LONG).show()
+                    }
+                uploadLabel = null
+                uploadProgress = 0f
+            }
         }
     }
 
@@ -260,6 +297,20 @@ fun ChannelDetailScreen(
             }
         }
 
+        if (uploadLabel != null) {
+            Surface(color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Text(
+                        text = uploadLabel ?: "",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    LinearProgressIndicator(progress = { uploadProgress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                }
+            }
+        }
+
         // Bottom Bar: Admin Composer OR Read-Only Notice for followers
         if (isAdmin) {
             Row(
@@ -388,25 +439,18 @@ private fun ChannelPostCard(
 
             if (post.postType == "image" && post.attachmentUri.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
-                AsyncImage(
-                    model = post.attachmentUri,
+                KuzCloudImage(
+                    uriString = post.attachmentUri,
                     contentDescription = "Channel photo",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxWidth().height(210.dp).clip(RoundedCornerShape(12.dp)),
                 )
             } else if (post.postType == "video" && post.attachmentUri.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
-                AndroidView(
-                    factory = { ctx ->
-                        VideoView(ctx).apply {
-                            setVideoURI(Uri.parse(post.attachmentUri))
-                            setOnPreparedListener { mp ->
-                                mp.isLooping = true
-                                start()
-                            }
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(12.dp)),
+                KuzCloudVideoPlayer(
+                    uriString = post.attachmentUri,
+                    inlinePreviewOnly = true,
+                    modifier = Modifier.fillMaxWidth().height(220.dp),
                 )
             }
 

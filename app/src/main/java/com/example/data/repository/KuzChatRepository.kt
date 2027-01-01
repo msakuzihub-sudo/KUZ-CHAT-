@@ -3,18 +3,22 @@ package com.example.data.repository
 import android.content.Context
 import com.example.R
 import com.example.data.model.Announcement
+import com.example.data.model.BannedNumber
 import com.example.data.model.CallLog
+import com.example.data.model.CallSession
 import com.example.data.model.Channel
 import com.example.data.model.ChannelPost
 import com.example.data.model.Chat
 import com.example.data.model.ChatMessage
 import com.example.data.model.ChatPref
+import com.example.data.model.GroupCallSession
 import com.example.data.model.PublicProfile
 import com.example.data.model.SavedContact
 import com.example.data.model.StarredMessage
 import com.example.data.model.StatusUpdate
 import com.example.data.model.UserSettings
 import com.example.data.model.VerificationRequest
+import com.example.data.model.buildE164
 import com.example.data.util.OperationType
 import com.example.data.util.handleFirestoreError
 import com.example.ui.theme.AvatarPalette
@@ -286,12 +290,13 @@ class KuzChatRepository(
         )
     }
 
-    // --- GLOBAL ADMIN ANNOUNCEMENTS ---
+    // --- GLOBAL ANNOUNCEMENTS (ADMIN & VERIFIED USERS FREE PERK) ---
     suspend fun postAnnouncement(
         authorName: String,
         title: String,
         body: String,
         priority: String,
+        authorVerified: Boolean = false,
     ): Result<Unit> {
         var path = "announcements"
         return try {
@@ -305,7 +310,8 @@ class KuzChatRepository(
             path = ref.path
             val payload = mapOf(
                 "authorId" to uid,
-                "authorName" to authorName.ifBlank { "Admin" }.take(80),
+                "authorName" to authorName.ifBlank { "Kuz User" }.take(80),
+                "authorVerified" to authorVerified,
                 "title" to safeTitle,
                 "body" to safeBody,
                 "priority" to safePriority,
@@ -960,6 +966,7 @@ class KuzChatRepository(
 
             val previewText = when (messageType) {
                 "image" -> safeText.ifBlank { "Photo" }
+                "video" -> safeText.ifBlank { "Video" }
                 "voice" -> "Voice message ${attachmentMeta.orEmpty()}".trim()
                 "location" -> attachmentName ?: "Location"
                 "document" -> attachmentName ?: "Document"
@@ -1355,6 +1362,360 @@ class KuzChatRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- PHONE NUMBER REGISTRATION (REQUIRED AFTER GOOGLE SIGN-IN) ---
+    suspend fun registerPhoneNumber(
+        countryCode: String,
+        localNumber: String,
+        oldDigits: String = "",
+    ): Result<String> {
+        var path = "phoneIndex"
+        return try {
+            val uid = requireUserId()
+            val cleanCc = if (countryCode.trim().startsWith("+")) countryCode.trim().take(8) else "+${countryCode.filter { it.isDigit() }}".take(8)
+            val (e164, digits) = buildE164(cleanCc, localNumber)
+            require(digits.length in 7..18) { "Please enter a valid phone number (7–18 digits)." }
+
+            // 1. Check if number is banned as scam/fraud
+            path = "bannedNumbers/$digits"
+            val bannedSnap = db.collection("bannedNumbers").document(digits).get().await()
+            if (bannedSnap.exists()) {
+                return Result.failure(IllegalStateException("This phone number has been banned by Admin."))
+            }
+
+            // 2. Check uniqueness in phoneIndex
+            path = "phoneIndex/$digits"
+            val indexRef = db.collection("phoneIndex").document(digits)
+            val indexSnap = indexRef.get().await()
+            val existingOwner = indexSnap.getString("userId")
+            if (indexSnap.exists() && existingOwner != uid) {
+                return Result.failure(IllegalStateException("This phone number is already registered by another user."))
+            }
+
+            // 3. Claim phoneIndex/{digits} if not already owned by this user
+            if (!indexSnap.exists()) {
+                indexRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "phoneNumber" to e164,
+                        "countryCode" to cleanCc,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+            }
+
+            // 4. Update public profile so others can search by phone number
+            path = "users_public/$uid"
+            db.collection("users_public").document(uid).update(
+                mapOf(
+                    "phoneNumber" to e164,
+                    "phoneDigits" to digits,
+                    "countryCode" to cleanCc,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+
+            // 5. Release old index entry if changing numbers
+            if (oldDigits.isNotBlank() && oldDigits != digits && oldDigits.length in 7..18) {
+                runCatching {
+                    db.collection("phoneIndex").document(oldDigits).delete().await()
+                }
+            }
+            Result.success(e164)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- REAL-TIME WEBRTC CALL SIGNALING ---
+    fun observeIncomingCalls(currentUserId: String): Flow<List<CallSession>> = flow {
+        val path = "callSessions"
+        emitAll(
+            db.collection(path)
+                .whereEqualTo("calleeId", currentUserId)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(CallSession::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filter { it.status == "ringing" }
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logFirestoreErrors(currentUserId, OperationType.LIST, path)
+        )
+    }
+
+    suspend fun createCallSession(
+        callerName: String,
+        callerAvatarColor: Long,
+        calleeId: String,
+        calleeName: String,
+        callType: String,
+    ): Result<String> {
+        var path = "callSessions"
+        return try {
+            val uid = requireUserId()
+            require(calleeId.isNotBlank() && calleeId != uid) { "Cannot call yourself." }
+            val safeType = if (callType == "video") "video" else "voice"
+            val ref = db.collection("callSessions").document()
+            path = ref.path
+            ref.set(
+                mapOf(
+                    "callerId" to uid,
+                    "callerName" to callerName.ifBlank { "Kuz User" }.take(80),
+                    "callerAvatarColor" to callerAvatarColor,
+                    "calleeId" to calleeId.take(128),
+                    "calleeName" to calleeName.ifBlank { "Kuz User" }.take(80),
+                    "callType" to safeType,
+                    "status" to "ringing",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(ref.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateCallSessionStatus(callId: String, status: String): Result<Unit> {
+        val path = "callSessions/$callId"
+        return try {
+            requireUserId()
+            val safeStatus = if (status in listOf("ringing", "accepted", "declined", "ended", "missed")) status else "ended"
+            db.document(path).update(
+                mapOf(
+                    "status" to safeStatus,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- MULTI-PARTICIPANT GROUP CALL SIGNALING (WEBRTC MESH) ---
+    fun observeActiveGroupCalls(currentUserId: String): Flow<List<GroupCallSession>> = flow {
+        val path = "groupCalls"
+        emitAll(
+            db.collection(path)
+                .whereArrayContains("participantUids", currentUserId)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(GroupCallSession::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filter { it.status == "active" }
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logFirestoreErrors(currentUserId, OperationType.LIST, path)
+        )
+    }
+
+    suspend fun createGroupCall(
+        hostName: String,
+        hostAvatarColor: Long,
+        title: String,
+        inviteeUids: List<String>,
+        callType: String,
+    ): Result<String> {
+        var path = "groupCalls"
+        return try {
+            val uid = requireUserId()
+            val participantUids = (listOf(uid) + inviteeUids).distinct().take(8)
+            require(participantUids.size >= 2) { "Select at least 1 other person to start a group call." }
+            val safeType = if (callType == "video") "video" else "voice"
+            val safeTitle = title.trim().ifBlank { "Group ${if (safeType == "video") "Video" else "Audio"} Call" }.take(80)
+            val ref = db.collection("groupCalls").document()
+            path = ref.path
+            ref.set(
+                mapOf(
+                    "hostId" to uid,
+                    "hostName" to hostName.ifBlank { "Kuz User" }.take(80),
+                    "hostAvatarColor" to hostAvatarColor,
+                    "title" to safeTitle,
+                    "callType" to safeType,
+                    "participantUids" to participantUids,
+                    "joinedUids" to listOf(uid),
+                    "status" to "active",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(ref.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun joinGroupCall(callId: String): Result<Unit> {
+        val path = "groupCalls/$callId"
+        return try {
+            val uid = requireUserId()
+            db.document(path).update(
+                mapOf(
+                    "joinedUids" to FieldValue.arrayUnion(uid),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun leaveOrEndGroupCall(callId: String, hostId: String, currentJoined: List<String>): Result<Unit> {
+        val path = "groupCalls/$callId"
+        return try {
+            val uid = requireUserId()
+            val remaining = currentJoined.filterNot { it == uid }
+            val nextStatus = if (uid == hostId || remaining.isEmpty()) "ended" else "active"
+            db.document(path).update(
+                mapOf(
+                    "joinedUids" to remaining,
+                    "status" to nextStatus,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- ADMIN GROUP MODERATION ---
+    fun observeAllGroupsForAdmin(currentUserId: String): Flow<List<Chat>> = flow {
+        val path = "chats"
+        emitAll(
+            db.collection(path)
+                .whereEqualTo("chatType", "group")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(Chat::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedWith(
+                            compareByDescending<Chat> { it.suspended }
+                                .thenByDescending { it.lastMessageAt ?: it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+                        )
+                }
+                .logFirestoreErrors(currentUserId, OperationType.LIST, path)
+        )
+    }
+
+    suspend fun setGroupSuspended(chatId: String, suspended: Boolean, reason: String): Result<Unit> {
+        val path = "chats/$chatId"
+        return try {
+            requireUserId()
+            val safeReason = if (suspended) reason.trim().ifBlank { "Suspended for violating community rules" }.take(200) else ""
+            db.document(path).update(
+                mapOf(
+                    "suspended" to suspended,
+                    "suspendedReason" to safeReason,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- ADMIN SCAM PHONE NUMBER MANAGEMENT ---
+    fun observeBannedNumbers(currentUserId: String): Flow<List<BannedNumber>> = flow {
+        val path = "bannedNumbers"
+        emitAll(
+            db.collection(path)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(BannedNumber::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logFirestoreErrors(currentUserId, OperationType.LIST, path)
+        )
+    }
+
+    suspend fun banScamPhoneNumber(
+        phoneInput: String,
+        reason: String,
+        originalUserId: String? = null,
+    ): Result<Unit> {
+        var path = "bannedNumbers"
+        return try {
+            val adminUid = requireUserId()
+            val digits = phoneInput.filter { it.isDigit() }
+            require(digits.length in 7..18) { "Enter a valid phone number including country code (7–18 digits)." }
+            val e164 = "+$digits"
+            val safeReason = reason.trim().ifBlank { "Scam / fraud report" }.take(200)
+
+            path = "bannedNumbers/$digits"
+            val payload = buildMap<String, Any> {
+                put("digits", digits)
+                put("phoneNumber", e164)
+                put("reason", safeReason)
+                put("bannedBy", adminUid)
+                if (!originalUserId.isNullOrBlank()) put("originalUserId", originalUserId.take(128))
+                put("createdAt", FieldValue.serverTimestamp())
+            }
+            db.collection("bannedNumbers").document(digits).set(payload).await()
+
+            // Remove from phoneIndex if present
+            runCatching {
+                db.collection("phoneIndex").document(digits).delete().await()
+            }
+
+            // Clear phone from the offending user's public profile and mark phoneBanned = true
+            if (!originalUserId.isNullOrBlank()) {
+                path = "users_public/$originalUserId"
+                db.collection("users_public").document(originalUserId).update(
+                    mapOf(
+                        "phoneNumber" to "",
+                        "phoneDigits" to "",
+                        "countryCode" to "",
+                        "phoneBanned" to true,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun unbanPhoneNumber(digits: String): Result<Unit> {
+        val clean = digits.filter { it.isDigit() }
+        val path = "bannedNumbers/$clean"
+        return try {
+            requireUserId()
+            db.document(path).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }

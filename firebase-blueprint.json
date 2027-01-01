@@ -11,6 +11,10 @@
         "photoUrl": { "type": "string" },
         "avatarColor": { "type": "integer" },
         "online": { "type": "boolean" },
+        "phoneNumber": { "type": "string" },
+        "phoneDigits": { "type": "string" },
+        "countryCode": { "type": "string" },
+        "phoneBanned": { "type": "boolean" },
         "verified": { "type": "boolean" },
         "verifiedPlan": { "type": "string", "enum": ["monthly", "yearly"] },
         "verifiedUntil": { "type": "string", "format": "date-time" },
@@ -67,7 +71,9 @@
         "createdBy": { "type": "string" },
         "lastMessageText": { "type": "string" },
         "lastMessageSenderId": { "type": "string" },
-        "lastMessageType": { "type": "string", "enum": ["text", "image", "voice", "location", "document", "sticker"] },
+        "lastMessageType": { "type": "string", "enum": ["text", "image", "video", "voice", "location", "document", "sticker"] },
+        "suspended": { "type": "boolean" },
+        "suspendedReason": { "type": "string" },
         "lastMessageAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -84,7 +90,7 @@
         "senderName": { "type": "string" },
         "memberUids": { "type": "array" },
         "text": { "type": "string" },
-        "messageType": { "type": "string", "enum": ["text", "image", "voice", "location", "document", "sticker"] },
+        "messageType": { "type": "string", "enum": ["text", "image", "video", "voice", "location", "document", "sticker"] },
         "replyToId": { "type": "string" },
         "replyToText": { "type": "string" },
         "replyToSender": { "type": "string" },
@@ -196,7 +202,7 @@
         "chatTitle": { "type": "string" },
         "senderName": { "type": "string" },
         "text": { "type": "string" },
-        "messageType": { "type": "string", "enum": ["text", "image", "voice", "location", "document", "sticker"] },
+        "messageType": { "type": "string", "enum": ["text", "image", "video", "voice", "location", "document", "sticker"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -204,11 +210,12 @@
     },
     "Announcement": {
       "title": "Announcement",
-      "description": "Global broadcast announcement posted strictly by the app admin and readable by all signed-in users.",
+      "description": "Global broadcast announcement posted strictly by the app admin or Verified users (free perk) and readable by all signed-in users.",
       "type": "object",
       "properties": {
         "authorId": { "type": "string" },
         "authorName": { "type": "string" },
+        "authorVerified": { "type": "boolean" },
         "title": { "type": "string" },
         "body": { "type": "string" },
         "priority": { "type": "string", "enum": ["info", "update", "important"] },
@@ -237,6 +244,130 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "userName", "plan", "amountTsh", "amountUsdLabel", "paymentRef", "recipientName", "status", "createdAt", "updatedAt"]
+    },
+    "PhoneIndexEntry": {
+      "title": "PhoneIndexEntry",
+      "description": "Unique index mapping normalized phone digits to a Kuz Chat user ID.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "phoneNumber": { "type": "string" },
+        "countryCode": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "phoneNumber", "countryCode", "createdAt"]
+    },
+    "BannedNumber": {
+      "title": "BannedNumber",
+      "description": "Scam or abusive phone number banned and removed by admin.",
+      "type": "object",
+      "properties": {
+        "digits": { "type": "string" },
+        "phoneNumber": { "type": "string" },
+        "reason": { "type": "string" },
+        "bannedBy": { "type": "string" },
+        "originalUserId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["digits", "phoneNumber", "reason", "bannedBy", "createdAt"]
+    },
+    "MediaAsset": {
+      "title": "MediaAsset",
+      "description": "Cloud media metadata pointing to chunked base64 documents under /media/{mediaId}/chunks.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "mediaType": { "type": "string", "enum": ["voice", "image", "video"] },
+        "mimeType": { "type": "string" },
+        "fileName": { "type": "string" },
+        "chunkCount": { "type": "integer" },
+        "totalBytes": { "type": "integer" },
+        "durationMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "mediaType", "mimeType", "fileName", "chunkCount", "totalBytes", "createdAt"]
+    },
+    "MediaChunk": {
+      "title": "MediaChunk",
+      "description": "One base64-encoded chunk of a cloud media asset.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "index": { "type": "integer" },
+        "data": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "index", "data", "createdAt"]
+    },
+    "CallSession": {
+      "title": "CallSession",
+      "description": "WebRTC signaling session between caller and callee.",
+      "type": "object",
+      "properties": {
+        "callerId": { "type": "string" },
+        "callerName": { "type": "string" },
+        "callerAvatarColor": { "type": "integer" },
+        "calleeId": { "type": "string" },
+        "calleeName": { "type": "string" },
+        "callType": { "type": "string", "enum": ["voice", "video"] },
+        "status": { "type": "string", "enum": ["ringing", "accepted", "declined", "ended", "missed"] },
+        "offerSdp": { "type": "string" },
+        "offerType": { "type": "string" },
+        "answerSdp": { "type": "string" },
+        "answerType": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["callerId", "callerName", "callerAvatarColor", "calleeId", "calleeName", "callType", "status", "createdAt", "updatedAt"]
+    },
+    "IceCandidateDoc": {
+      "title": "IceCandidateDoc",
+      "description": "WebRTC ICE candidate exchanged between call participants.",
+      "type": "object",
+      "properties": {
+        "callerId": { "type": "string" },
+        "calleeId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "sdpMid": { "type": "string" },
+        "sdpMLineIndex": { "type": "integer" },
+        "sdp": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["callerId", "calleeId", "senderId", "sdpMid", "sdpMLineIndex", "sdp", "createdAt"]
+    },
+    "GroupCallSession": {
+      "title": "GroupCallSession",
+      "description": "Multi-participant WebRTC mesh audio or video call session.",
+      "type": "object",
+      "properties": {
+        "hostId": { "type": "string" },
+        "hostName": { "type": "string" },
+        "hostAvatarColor": { "type": "integer" },
+        "title": { "type": "string" },
+        "callType": { "type": "string", "enum": ["voice", "video"] },
+        "participantUids": { "type": "array" },
+        "joinedUids": { "type": "array" },
+        "status": { "type": "string", "enum": ["active", "ended"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["hostId", "hostName", "hostAvatarColor", "title", "callType", "participantUids", "joinedUids", "status", "createdAt", "updatedAt"]
+    },
+    "GroupCallSignal": {
+      "title": "GroupCallSignal",
+      "description": "Peer-to-peer WebRTC SDP offer/answer or ICE candidate routed inside a group call.",
+      "type": "object",
+      "properties": {
+        "participantUids": { "type": "array" },
+        "fromUid": { "type": "string" },
+        "toUid": { "type": "string" },
+        "signalType": { "type": "string", "enum": ["offer", "answer", "candidate"] },
+        "sdp": { "type": "string" },
+        "sdpMid": { "type": "string" },
+        "sdpMLineIndex": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["participantUids", "fromUid", "toUid", "signalType", "sdp", "createdAt"]
     }
   },
   "firestore": {
@@ -291,6 +422,42 @@
     "/verificationRequests/{requestId}": {
       "schema": { "$ref": "#/entities/VerificationRequest" },
       "description": "Manual payment verification requests for Verified badges (MSAKUZI HUB), approved strictly by admin."
+    },
+    "/phoneIndex/{digits}": {
+      "schema": { "$ref": "#/entities/PhoneIndexEntry" },
+      "description": "Unique normalized phone number index for user discovery."
+    },
+    "/bannedNumbers/{digits}": {
+      "schema": { "$ref": "#/entities/BannedNumber" },
+      "description": "Admin-managed list of banned scam phone numbers."
+    },
+    "/media/{mediaId}": {
+      "schema": { "$ref": "#/entities/MediaAsset" },
+      "description": "Cloud media metadata for voice notes, photos, and videos."
+    },
+    "/media/{mediaId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/MediaChunk" },
+      "description": "Chunked base64 payloads for cloud media assets."
+    },
+    "/callSessions/{callId}": {
+      "schema": { "$ref": "#/entities/CallSession" },
+      "description": "Participant-only WebRTC call signaling sessions."
+    },
+    "/callSessions/{callId}/callerCandidates/{candidateId}": {
+      "schema": { "$ref": "#/entities/IceCandidateDoc" },
+      "description": "Caller ICE candidates for a WebRTC call session."
+    },
+    "/callSessions/{callId}/calleeCandidates/{candidateId}": {
+      "schema": { "$ref": "#/entities/IceCandidateDoc" },
+      "description": "Callee ICE candidates for a WebRTC call session."
+    },
+    "/groupCalls/{callId}": {
+      "schema": { "$ref": "#/entities/GroupCallSession" },
+      "description": "Multi-participant group WebRTC voice/video call sessions."
+    },
+    "/groupCalls/{callId}/signals/{signalId}": {
+      "schema": { "$ref": "#/entities/GroupCallSignal" },
+      "description": "WebRTC mesh SDP and ICE signals between participants of a group call."
     }
   }
 }

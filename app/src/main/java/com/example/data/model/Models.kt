@@ -16,6 +16,10 @@ data class PublicProfile(
     val photoUrl: String = "",
     val avatarColor: Long = 0xFF008069L,
     val online: Boolean = true,
+    val phoneNumber: String = "",
+    val phoneDigits: String = "",
+    val countryCode: String = "",
+    val phoneBanned: Boolean = false,
     val verified: Boolean = false,
     val verifiedPlan: String = "",
     val verifiedUntil: Timestamp? = null,
@@ -67,6 +71,8 @@ data class Chat(
     val lastMessageText: String = "",
     val lastMessageSenderId: String = "",
     val lastMessageType: String = "text",
+    val suspended: Boolean = false,
+    val suspendedReason: String = "",
     @ServerTimestamp val lastMessageAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
@@ -81,7 +87,7 @@ data class ChatMessage(
     val senderName: String = "",
     val memberUids: List<String> = emptyList(),
     val text: String = "",
-    val messageType: String = "text", // text | image | voice | location | document | sticker
+    val messageType: String = "text", // text | image | video | voice | location | document | sticker
     val replyToId: String = "",
     val replyToText: String = "",
     val replyToSender: String = "",
@@ -192,6 +198,7 @@ data class Announcement(
     @DocumentId val id: String = "",
     val authorId: String = "",
     val authorName: String = "",
+    val authorVerified: Boolean = false,
     val title: String = "",
     val body: String = "",
     val priority: String = "info", // info | update | important
@@ -218,6 +225,60 @@ data class VerificationRequest(
     @ServerTimestamp val updatedAt: Timestamp? = null,
 )
 
+@Keep
+@IgnoreExtraProperties
+data class PhoneIndexEntry(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val phoneNumber: String = "",
+    val countryCode: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class BannedNumber(
+    @DocumentId val id: String = "",
+    val digits: String = "",
+    val phoneNumber: String = "",
+    val reason: String = "",
+    val bannedBy: String = "",
+    val originalUserId: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CallSession(
+    @DocumentId val id: String = "",
+    val callerId: String = "",
+    val callerName: String = "",
+    val callerAvatarColor: Long = 0xFF008069L,
+    val calleeId: String = "",
+    val calleeName: String = "",
+    val callType: String = "voice", // voice | video
+    val status: String = "ringing", // ringing | accepted | declined | ended | missed
+    val offerSdp: String = "",
+    val offerType: String = "",
+    val answerSdp: String = "",
+    val answerType: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class IceCandidateDoc(
+    @DocumentId val id: String = "",
+    val callerId: String = "",
+    val calleeId: String = "",
+    val senderId: String = "",
+    val sdpMid: String = "",
+    val sdpMLineIndex: Int = 0,
+    val sdp: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+)
+
 data class ChatRowItem(
     val chat: Chat,
     val pref: ChatPref?,
@@ -227,12 +288,41 @@ data class ChatRowItem(
     val peerOnline: Boolean,
     val peerUid: String?,
     val peerVerified: Boolean = false,
+    val peerPhoneNumber: String = "",
     val unreadIndicator: Boolean,
 )
 
 data class ActiveCallSession(
+    val callId: String,
+    val callerId: String,
+    val calleeId: String,
     val peerId: String,
     val peerName: String,
     val peerAvatarColor: Long,
     val callType: String, // voice | video
+    val outgoing: Boolean,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class GroupCallSession(
+    @DocumentId val id: String = "",
+    val hostId: String = "",
+    val hostName: String = "",
+    val hostAvatarColor: Long = 0xFF008069L,
+    val title: String = "",
+    val callType: String = "video", // voice | video
+    val participantUids: List<String> = emptyList(),
+    val joinedUids: List<String> = emptyList(),
+    val status: String = "active", // active | ended
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+data class ActiveGroupCall(
+    val callId: String,
+    val hostId: String,
+    val title: String,
+    val callType: String, // voice | video
+    val participantUids: List<String>,
 )

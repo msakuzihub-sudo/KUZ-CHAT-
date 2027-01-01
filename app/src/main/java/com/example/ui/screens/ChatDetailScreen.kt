@@ -47,6 +47,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -69,6 +70,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
@@ -80,10 +82,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -112,6 +116,7 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.audio.VoiceNotePlayer
 import com.example.data.audio.VoiceNoteRecorder
+import com.example.data.media.CloudMediaManager
 import com.example.data.model.Chat
 import com.example.data.model.ChatMessage
 import com.example.data.model.KuzStickerPacks
@@ -123,12 +128,15 @@ import com.example.data.util.formatDateHeader
 import com.example.data.util.formatDuration
 import com.example.data.util.formatTimeOnly
 import com.example.ui.components.KuzAvatar
+import com.example.ui.components.KuzCloudImage
+import com.example.ui.components.KuzCloudVideoPlayer
 import com.example.ui.components.ReadReceiptIcon
 import com.example.ui.components.VerifiedBadge
 import com.example.ui.theme.KuzTheme
 import com.example.ui.theme.LocalStrings
 import com.example.ui.viewmodel.ChatDetailViewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private val QuickReactions = listOf("❤️", "😂", "😮", "😢", "🙏", "👍")
 private val QuickEmojis = listOf("😀", "😂", "😍", "🥳", "😎", "🔥", "❤️", "👍", "🙏", "🎉", "💯", "✨", "🤩", "👏", "🫶", "🚀")
@@ -186,12 +194,16 @@ fun ChatDetailScreen(
     var composerTrayTab by remember { mutableIntStateOf(0) } // 0 = Emoji, 1 = Stickers
     var selectedPackIndex by remember { mutableIntStateOf(0) }
 
+    val scope = rememberCoroutineScope()
     // Voice note recorder & player
     val recorder = remember(context) { VoiceNoteRecorder(context) }
     val player = remember { VoiceNotePlayer() }
     var isRecording by remember { mutableStateOf(false) }
     var recordingSeconds by remember { mutableLongStateOf(0L) }
     var playingMessageId by remember { mutableStateOf<String?>(null) }
+    var loadingVoiceMessageId by remember { mutableStateOf<String?>(null) }
+    var uploadLabel by remember { mutableStateOf<String?>(null) }
+    var uploadProgress by remember { mutableFloatStateOf(0f) }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -223,22 +235,67 @@ fun ChatDetailScreen(
         }
     }
 
-    // Zero-permission Photo Picker (Google Play Policy compliant!)
+    // Zero-permission Photo Picker -> Cloud upload so receivers actually see the photo!
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri != null && chat != null) {
-            viewModel.sendMessage(
-                chat = chat,
-                senderName = myProfile?.displayName ?: "Kuz User",
-                text = "",
-                messageType = "image",
-                replyTo = replyToMessage,
-                attachmentUri = uri.toString(),
-                attachmentName = strings.photoMessage,
-                attachmentMeta = "Photo",
-            )
+            val pendingReply = replyToMessage
             replyToMessage = null
+            scope.launch {
+                uploadLabel = "Uploading photo..."
+                uploadProgress = 0.2f
+                CloudMediaManager.uploadPhoto(context, uri) { p -> uploadProgress = p }
+                    .onSuccess { uploaded ->
+                        viewModel.sendMessage(
+                            chat = chat,
+                            senderName = myProfile?.displayName ?: "Kuz User",
+                            text = "",
+                            messageType = "image",
+                            replyTo = pendingReply,
+                            attachmentUri = uploaded.kuzUri,
+                            attachmentName = strings.photoMessage,
+                            attachmentMeta = uploaded.sizeLabel,
+                        )
+                    }
+                    .onFailure { err ->
+                        Toast.makeText(context, err.localizedMessage ?: "Failed to upload photo", Toast.LENGTH_LONG).show()
+                    }
+                uploadLabel = null
+                uploadProgress = 0f
+            }
+        }
+    }
+
+    // Zero-permission Video Picker -> Chunked Cloud upload (max 8 MB)
+    val videoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null && chat != null) {
+            val pendingReply = replyToMessage
+            replyToMessage = null
+            scope.launch {
+                uploadLabel = "Uploading video..."
+                uploadProgress = 0.05f
+                CloudMediaManager.uploadVideo(context, uri) { p -> uploadProgress = p }
+                    .onSuccess { uploaded ->
+                        viewModel.sendMessage(
+                            chat = chat,
+                            senderName = myProfile?.displayName ?: "Kuz User",
+                            text = "",
+                            messageType = "video",
+                            replyTo = pendingReply,
+                            attachmentUri = uploaded.kuzUri,
+                            attachmentName = "Video",
+                            attachmentMeta = uploaded.sizeLabel,
+                        )
+                    }
+                    .onFailure { err ->
+                        Toast.makeText(context, err.localizedMessage ?: "Failed to upload video", Toast.LENGTH_LONG).show()
+                    }
+                uploadLabel = null
+                uploadProgress = 0f
+            }
         }
     }
 
@@ -441,12 +498,39 @@ fun ChatDetailScreen(
                                 showSenderName = chat?.chatType == "group" && msg.senderId != viewModel.currentUserId,
                                 isStarred = starredIds.contains(msg.id),
                                 isPlayingVoice = playingMessageId == msg.id,
+                                isLoadingVoice = loadingVoiceMessageId == msg.id,
                                 onToggleVoice = {
-                                    if (msg.attachmentUri.isNotBlank()) {
-                                        val started = player.playOrToggle(msg.attachmentUri) {
-                                            playingMessageId = null
+                                    if (msg.attachmentUri.isBlank()) return@MessageBubble
+                                    if (playingMessageId == msg.id) {
+                                        player.stop()
+                                        playingMessageId = null
+                                        return@MessageBubble
+                                    }
+                                    scope.launch {
+                                        loadingVoiceMessageId = msg.id
+                                        CloudMediaManager.resolveToLocalFile(
+                                            context = context,
+                                            uriString = msg.attachmentUri,
+                                            expectedMediaType = "voice",
+                                        ).onSuccess { file ->
+                                            loadingVoiceMessageId = null
+                                            val started = player.playOrToggle(
+                                                path = file.absolutePath,
+                                                onFinished = { playingMessageId = null },
+                                                onError = { errMsg ->
+                                                    playingMessageId = null
+                                                    Toast.makeText(context, errMsg, Toast.LENGTH_SHORT).show()
+                                                },
+                                            )
+                                            playingMessageId = if (started) msg.id else null
+                                        }.onFailure { err ->
+                                            loadingVoiceMessageId = null
+                                            Toast.makeText(
+                                                context,
+                                                err.localizedMessage ?: "Voice note unavailable",
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
                                         }
-                                        playingMessageId = if (started) msg.id else null
                                     }
                                 },
                                 onReply = { replyToMessage = msg; editingMessage = null },
@@ -654,178 +738,255 @@ fun ChatDetailScreen(
             }
         }
 
-        // Composer Row
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.Bottom,
-        ) {
+        // Upload progress banner
+        AnimatedVisibility(visible = uploadLabel != null) {
             Surface(
-                shape = RoundedCornerShape(28.dp),
-                color = MaterialTheme.colorScheme.surface,
-                shadowElevation = 1.dp,
-                modifier = Modifier.weight(1f),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                if (isRecording) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(
-                            modifier = Modifier.size(10.dp).clip(CircleShape).background(MaterialTheme.colorScheme.error)
-                        )
-                        Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Text(
+                        text = uploadLabel ?: "",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    LinearProgressIndicator(
+                        progress = { uploadProgress.coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
+
+        // Suspended Group Lock Banner OR Composer Row
+        if (chat?.suspended == true) {
+            Surface(
+                color = MaterialTheme.colorScheme.errorContainer,
+                modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Block,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "${strings.recordingVoice} ${formatDuration(recordingSeconds)}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.error,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.weight(1f),
+                            text = "This group has been suspended by Admin",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            fontWeight = FontWeight.Bold,
                         )
-                        Text(
-                            text = strings.cancel,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.labelLarge,
-                            modifier = Modifier.clickable {
-                                recorder.stopAndDiscard()
-                                isRecording = false
-                            },
-                        )
-                    }
-                } else {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { showEmojiTray = !showEmojiTray }) {
-                            Icon(
-                                imageVector = Icons.Filled.SentimentSatisfiedAlt,
-                                contentDescription = "Emoji",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        TextField(
-                            value = inputText,
-                            onValueChange = { if (it.length <= 4000) inputText = it },
-                            placeholder = {
-                                Text(strings.typeMessage, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            },
-                            colors = TextFieldDefaults.colors(
-                                focusedContainerColor = Color.Transparent,
-                                unfocusedContainerColor = Color.Transparent,
-                                focusedIndicatorColor = Color.Transparent,
-                                unfocusedIndicatorColor = Color.Transparent,
-                            ),
-                            maxLines = 4,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("message_input")
-                                .onPreviewKeyEvent { event ->
-                                    if (event.type == KeyEventType.KeyDown &&
-                                        event.key == Key.Enter &&
-                                        !event.isShiftPressed &&
-                                        chat != null &&
-                                        inputText.isNotBlank()
-                                    ) {
-                                        if (editingMessage != null) {
-                                            viewModel.editMessage(editingMessage!!.id, inputText)
-                                            editingMessage = null
-                                            inputText = ""
-                                        } else {
-                                            viewModel.sendMessage(
-                                                chat = chat,
-                                                senderName = myProfile?.displayName ?: "Kuz User",
-                                                text = inputText,
-                                                messageType = "text",
-                                                replyTo = replyToMessage,
-                                            )
-                                            inputText = ""
-                                            replyToMessage = null
-                                            showEmojiTray = false
-                                        }
-                                        true
-                                    } else {
-                                        false
-                                    }
-                                },
-                        )
-                        IconButton(onClick = { showAttachSheet = true }, modifier = Modifier.testTag("attach_button")) {
-                            Icon(
-                                imageVector = Icons.Filled.AttachFile,
-                                contentDescription = "Attach",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        if (chat.suspendedReason.isNotBlank()) {
+                            Text(
+                                text = chat.suspendedReason,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f),
                             )
                         }
                     }
                 }
             }
-
-            Spacer(Modifier.width(6.dp))
-
-            val hasText = inputText.isNotBlank()
-            Surface(
-                onClick = {
-                    if (chat == null) return@Surface
-                    when {
-                        isRecording -> {
-                            val note = recorder.stopAndSave()
-                            isRecording = false
-                            if (note != null) {
-                                viewModel.sendMessage(
-                                    chat = chat,
-                                    senderName = myProfile?.displayName ?: "Kuz User",
-                                    text = "",
-                                    messageType = "voice",
-                                    replyTo = replyToMessage,
-                                    attachmentUri = note.filePath,
-                                    attachmentName = strings.voiceMessage,
-                                    attachmentMeta = formatDuration(note.durationSeconds),
-                                )
-                                replyToMessage = null
-                            }
-                        }
-                        editingMessage != null && hasText -> {
-                            viewModel.editMessage(editingMessage!!.id, inputText)
-                            editingMessage = null
-                            inputText = ""
-                        }
-                        hasText -> {
-                            viewModel.sendMessage(
-                                chat = chat,
-                                senderName = myProfile?.displayName ?: "Kuz User",
-                                text = inputText,
-                                messageType = "text",
-                                replyTo = replyToMessage,
+        } else {
+            // Composer Row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(28.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    shadowElevation = 1.dp,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    if (isRecording) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier.size(10.dp).clip(CircleShape).background(MaterialTheme.colorScheme.error)
                             )
-                            inputText = ""
-                            replyToMessage = null
-                            showEmojiTray = false
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = "${strings.recordingVoice} ${formatDuration(recordingSeconds)}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.error,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = strings.cancel,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.clickable {
+                                    recorder.stopAndDiscard()
+                                    isRecording = false
+                                },
+                            )
                         }
-                        else -> {
-                            val hasPerm = ContextCompat.checkSelfPermission(
-                                context, Manifest.permission.RECORD_AUDIO
-                            ) == PackageManager.PERMISSION_GRANTED
-                            if (hasPerm) {
-                                isRecording = recorder.startRecording()
-                            } else {
-                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { showEmojiTray = !showEmojiTray }) {
+                                Icon(
+                                    imageVector = Icons.Filled.SentimentSatisfiedAlt,
+                                    contentDescription = "Emoji",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            TextField(
+                                value = inputText,
+                                onValueChange = { if (it.length <= 4000) inputText = it },
+                                placeholder = {
+                                    Text(strings.typeMessage, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                },
+                                colors = TextFieldDefaults.colors(
+                                    focusedContainerColor = Color.Transparent,
+                                    unfocusedContainerColor = Color.Transparent,
+                                    focusedIndicatorColor = Color.Transparent,
+                                    unfocusedIndicatorColor = Color.Transparent,
+                                ),
+                                maxLines = 4,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("message_input")
+                                    .onPreviewKeyEvent { event ->
+                                        if (event.type == KeyEventType.KeyDown &&
+                                            event.key == Key.Enter &&
+                                            !event.isShiftPressed &&
+                                            chat != null &&
+                                            inputText.isNotBlank()
+                                        ) {
+                                            if (editingMessage != null) {
+                                                viewModel.editMessage(editingMessage!!.id, inputText)
+                                                editingMessage = null
+                                                inputText = ""
+                                            } else {
+                                                viewModel.sendMessage(
+                                                    chat = chat,
+                                                    senderName = myProfile?.displayName ?: "Kuz User",
+                                                    text = inputText,
+                                                    messageType = "text",
+                                                    replyTo = replyToMessage,
+                                                )
+                                                inputText = ""
+                                                replyToMessage = null
+                                                showEmojiTray = false
+                                            }
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    },
+                            )
+                            IconButton(onClick = { showAttachSheet = true }, modifier = Modifier.testTag("attach_button")) {
+                                Icon(
+                                    imageVector = Icons.Filled.AttachFile,
+                                    contentDescription = "Attach",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
                         }
                     }
-                },
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(50.dp).testTag("send_or_mic_button"),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = when {
-                            isRecording -> Icons.Filled.Stop
-                            hasText -> Icons.AutoMirrored.Filled.Send
-                            else -> Icons.Filled.Mic
-                        },
-                        contentDescription = if (hasText) strings.send else strings.voiceMessage,
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                    )
+                }
+
+                Spacer(Modifier.width(6.dp))
+
+                val hasText = inputText.isNotBlank()
+                Surface(
+                    onClick = {
+                        if (chat == null) return@Surface
+                        when {
+                            isRecording -> {
+                                val note = recorder.stopAndSave()
+                                isRecording = false
+                                if (note != null) {
+                                    val pendingReply = replyToMessage
+                                    replyToMessage = null
+                                    scope.launch {
+                                        uploadLabel = "Sending voice note..."
+                                        uploadProgress = 0.5f
+                                        CloudMediaManager.uploadVoiceNote(
+                                            context = context,
+                                            filePath = note.filePath,
+                                            fileName = note.fileName,
+                                            durationSeconds = note.durationSeconds,
+                                        ).onSuccess { uploaded ->
+                                            viewModel.sendMessage(
+                                                chat = chat,
+                                                senderName = myProfile?.displayName ?: "Kuz User",
+                                                text = "",
+                                                messageType = "voice",
+                                                replyTo = pendingReply,
+                                                attachmentUri = uploaded.kuzUri,
+                                                attachmentName = strings.voiceMessage,
+                                                attachmentMeta = formatDuration(note.durationSeconds),
+                                            )
+                                        }.onFailure { err ->
+                                            Toast.makeText(
+                                                context,
+                                                err.localizedMessage ?: "Failed to send voice note",
+                                                Toast.LENGTH_LONG,
+                                            ).show()
+                                        }
+                                        uploadLabel = null
+                                        uploadProgress = 0f
+                                    }
+                                }
+                            }
+                            editingMessage != null && hasText -> {
+                                viewModel.editMessage(editingMessage!!.id, inputText)
+                                editingMessage = null
+                                inputText = ""
+                            }
+                            hasText -> {
+                                viewModel.sendMessage(
+                                    chat = chat,
+                                    senderName = myProfile?.displayName ?: "Kuz User",
+                                    text = inputText,
+                                    messageType = "text",
+                                    replyTo = replyToMessage,
+                                )
+                                inputText = ""
+                                replyToMessage = null
+                                showEmojiTray = false
+                            }
+                            else -> {
+                                val hasPerm = ContextCompat.checkSelfPermission(
+                                    context, Manifest.permission.RECORD_AUDIO
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (hasPerm) {
+                                    isRecording = recorder.startRecording()
+                                } else {
+                                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            }
+                        }
+                    },
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(50.dp).testTag("send_or_mic_button"),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = when {
+                                isRecording -> Icons.Filled.Stop
+                                hasText -> Icons.AutoMirrored.Filled.Send
+                                else -> Icons.Filled.Mic
+                            },
+                            contentDescription = if (hasText) strings.send else strings.voiceMessage,
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                        )
+                    }
                 }
             }
         }
@@ -843,6 +1004,12 @@ fun ChatDetailScreen(
                         showAttachSheet = false
                         photoPickerLauncher.launch(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    }
+                    AttachOption(Icons.Filled.Videocam, "Video", Color(0xFFEA580C)) {
+                        showAttachSheet = false
+                        videoPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
                         )
                     }
                     AttachOption(Icons.Filled.Description, strings.attachDocument, Color(0xFF2563EB)) {
@@ -867,7 +1034,13 @@ fun ChatDetailScreen(
                             attachmentMeta = "-6.7924, 39.2083",
                         )
                     }
-                    AttachOption(Icons.Filled.SentimentSatisfiedAlt, strings.attachSticker, Color(0xFFEA580C)) {
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Start,
+                ) {
+                    AttachOption(Icons.Filled.SentimentSatisfiedAlt, strings.attachSticker, Color(0xFFD97706)) {
                         showAttachSheet = false
                         composerTrayTab = 1
                         showEmojiTray = true
@@ -911,6 +1084,7 @@ private fun MessageBubble(
     showSenderName: Boolean,
     isStarred: Boolean,
     isPlayingVoice: Boolean,
+    isLoadingVoice: Boolean = false,
     onToggleVoice: () -> Unit,
     onReply: () -> Unit,
     onEdit: () -> Unit,
@@ -1050,14 +1224,30 @@ private fun MessageBubble(
                             }
                             message.messageType == "image" -> {
                                 if (message.attachmentUri.isNotBlank()) {
-                                    AsyncImage(
-                                        model = message.attachmentUri,
+                                    KuzCloudImage(
+                                        uriString = message.attachmentUri,
                                         contentDescription = strings.photoMessage,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(190.dp)
                                             .clip(RoundedCornerShape(10.dp)),
+                                    )
+                                }
+                                if (message.text.isNotBlank()) {
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(message.text, color = textColor, style = MaterialTheme.typography.bodyLarge)
+                                }
+                            }
+                            message.messageType == "video" -> {
+                                if (message.attachmentUri.isNotBlank()) {
+                                    KuzCloudVideoPlayer(
+                                        uriString = message.attachmentUri,
+                                        inlinePreviewOnly = true,
+                                        sizeLabel = message.attachmentMeta,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(190.dp),
                                     )
                                 }
                                 if (message.text.isNotBlank()) {
@@ -1075,12 +1265,22 @@ private fun MessageBubble(
                                         color = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(36.dp),
                                     ) {
-                                        Icon(
-                                            imageVector = if (isPlayingVoice) Icons.Filled.Stop else Icons.Filled.PlayArrow,
-                                            contentDescription = "Play voice note",
-                                            tint = MaterialTheme.colorScheme.onPrimary,
-                                            modifier = Modifier.padding(6.dp),
-                                        )
+                                        Box(contentAlignment = Alignment.Center) {
+                                            if (isLoadingVoice) {
+                                                CircularProgressIndicator(
+                                                    color = MaterialTheme.colorScheme.onPrimary,
+                                                    strokeWidth = 2.dp,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            } else {
+                                                Icon(
+                                                    imageVector = if (isPlayingVoice) Icons.Filled.Stop else Icons.Filled.PlayArrow,
+                                                    contentDescription = "Play voice note",
+                                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                                    modifier = Modifier.padding(6.dp),
+                                                )
+                                            }
+                                        }
                                     }
                                     Spacer(Modifier.width(10.dp))
                                     // Clean waveform bars

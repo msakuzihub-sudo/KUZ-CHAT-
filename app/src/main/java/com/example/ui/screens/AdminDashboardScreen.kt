@@ -26,9 +26,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.PhoneDisabled
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.RssFeed
 import androidx.compose.material.icons.filled.Verified
@@ -66,8 +71,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import com.example.data.model.Announcement
+import com.example.data.model.BannedNumber
 import com.example.data.model.Channel
+import com.example.data.model.Chat
 import com.example.data.model.PublicProfile
 import com.example.data.model.StatusUpdate
 import com.example.data.model.VerificationRequest
@@ -86,12 +95,18 @@ fun AdminDashboardScreen(
     statusesState: UiState<List<StatusUpdate>>,
     announcementsState: UiState<List<Announcement>>,
     verificationRequestsState: UiState<List<VerificationRequest>> = UiState.Success(emptyList()),
+    groupsState: UiState<List<Chat>> = UiState.Success(emptyList()),
+    bannedNumbersState: UiState<List<BannedNumber>> = UiState.Success(emptyList()),
     onBack: () -> Unit,
     onPostAnnouncement: (title: String, body: String, priority: String, onSuccess: () -> Unit) -> Unit,
     onDeleteAnnouncement: (String) -> Unit,
     onApproveVerification: (VerificationRequest) -> Unit = {},
     onRejectVerification: (String) -> Unit = {},
     onToggleUserVerified: (userId: String, currentlyVerified: Boolean) -> Unit = { _, _ -> },
+    onToggleGroupSuspended: (chatId: String, suspended: Boolean, reason: String) -> Unit = { _, _, _ -> },
+    onDeleteGroup: (chatId: String) -> Unit = {},
+    onBanPhoneNumber: (phoneInput: String, reason: String, originalUserId: String?) -> Unit = { _, _, _ -> },
+    onUnbanPhoneNumber: (digits: String) -> Unit = {},
 ) {
     BackHandler { onBack() }
     val strings = LocalStrings.current
@@ -101,6 +116,8 @@ fun AdminDashboardScreen(
     val statuses = (statusesState as? UiState.Success)?.data.orEmpty()
     val announcements = (announcementsState as? UiState.Success)?.data.orEmpty()
     val verificationRequests = (verificationRequestsState as? UiState.Success)?.data.orEmpty()
+    val groups = (groupsState as? UiState.Success)?.data.orEmpty()
+    val bannedNumbers = (bannedNumbersState as? UiState.Success)?.data.orEmpty()
     val pendingCount = remember(verificationRequests) { verificationRequests.count { it.status == "pending" } }
 
     val onlineCount = remember(profiles) { profiles.count { it.online } }
@@ -116,6 +133,13 @@ fun AdminDashboardScreen(
     var body by remember { mutableStateOf("") }
     var priority by remember { mutableStateOf("info") }
     var pendingDelete by remember { mutableStateOf<Announcement?>(null) }
+    var pendingSuspendGroup by remember { mutableStateOf<Chat?>(null) }
+    var suspendReason by remember { mutableStateOf("") }
+    var pendingDeleteGroup by remember { mutableStateOf<Chat?>(null) }
+    var pendingBanUser by remember { mutableStateOf<PublicProfile?>(null) }
+    var banUserReason by remember { mutableStateOf("") }
+    var manualBanPhone by remember { mutableStateOf("") }
+    var manualBanReason by remember { mutableStateOf("") }
 
     Scaffold(
         topBar = {
@@ -409,6 +433,158 @@ fun AdminDashboardScreen(
                 }
             }
 
+            // Groups Moderation
+            item(key = "groups_mod_header") {
+                SectionHeader("Groups Moderation (${groups.size})")
+            }
+
+            if (groups.isEmpty() && groupsState is UiState.Success) {
+                item(key = "groups_mod_empty") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Groups,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "No groups created yet.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            } else {
+                items(groups, key = { "grp_${it.id}" }) { group ->
+                    GroupModerationCard(
+                        group = group,
+                        onSuspendClick = {
+                            suspendReason = ""
+                            pendingSuspendGroup = group
+                        },
+                        onUnlockClick = {
+                            onToggleGroupSuspended(group.id, false, "")
+                        },
+                        onDeleteClick = {
+                            pendingDeleteGroup = group
+                        },
+                    )
+                }
+            }
+
+            // Banned Scam Numbers
+            item(key = "banned_numbers_header") {
+                SectionHeader("Banned Scam Numbers (${bannedNumbers.size})")
+            }
+
+            item(key = "manual_ban_card") {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Filled.PhoneDisabled,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Ban a scam phone number",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        OutlinedTextField(
+                            value = manualBanPhone,
+                            onValueChange = { manualBanPhone = it.filter { ch -> ch.isDigit() || ch == '+' || ch == ' ' }.take(20) },
+                            label = { Text("Phone number with country code (+255...)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("admin_ban_phone_input"),
+                        )
+                        OutlinedTextField(
+                            value = manualBanReason,
+                            onValueChange = { if (it.length <= 200) manualBanReason = it },
+                            label = { Text("Reason (e.g. Scam / Fraud)") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("admin_ban_reason_input"),
+                        )
+                        Button(
+                            onClick = {
+                                if (manualBanPhone.filter { it.isDigit() }.length >= 7) {
+                                    onBanPhoneNumber(manualBanPhone.trim(), manualBanReason.trim(), null)
+                                    manualBanPhone = ""
+                                    manualBanReason = ""
+                                }
+                            },
+                            enabled = manualBanPhone.filter { it.isDigit() }.length >= 7,
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("admin_ban_number_button"),
+                        ) {
+                            Icon(Icons.Filled.Block, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Ban & Block Number", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+
+            if (bannedNumbers.isNotEmpty()) {
+                items(bannedNumbers, key = { "ban_${it.digits.ifBlank { it.id }}" }) { item ->
+                    Card(
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Block,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = item.phoneNumber.ifBlank { "+${item.digits}" },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = item.reason.ifBlank { "Banned by Admin" },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            TextButton(
+                                onClick = { onUnbanPhoneNumber(item.digits.ifBlank { item.id }) },
+                                modifier = Modifier.testTag("unban_number_${item.digits.ifBlank { item.id }}"),
+                            ) {
+                                Text("Unban", color = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                }
+            }
+
             // Registered Users list
             item(key = "users_header") {
                 SectionHeader("${strings.registeredUsers} (${profiles.size})")
@@ -453,6 +629,21 @@ fun AdminDashboardScreen(
                                     VerifiedBadge(size = 15.dp)
                                 }
                             }
+                            if (user.phoneNumber.isNotBlank()) {
+                                Text(
+                                    text = user.phoneNumber,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            } else if (user.phoneBanned) {
+                                Text(
+                                    text = "Phone banned by Admin",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
                             Text(
                                 text = user.about.ifBlank { "Hey there! I am using Kuz Chat." },
                                 style = MaterialTheme.typography.bodySmall,
@@ -460,6 +651,22 @@ fun AdminDashboardScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                        }
+                        if (user.phoneNumber.isNotBlank()) {
+                            IconButton(
+                                onClick = {
+                                    banUserReason = ""
+                                    pendingBanUser = user
+                                },
+                                modifier = Modifier.testTag("ban_user_phone_${user.uid}"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.PhoneDisabled,
+                                    contentDescription = "Ban & remove phone number",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
                         }
                         IconButton(
                             onClick = { onToggleUserVerified(user.uid, user.verified) },
@@ -509,6 +716,90 @@ fun AdminDashboardScreen(
             },
             dismissButton = {
                 TextButton(onClick = { pendingDelete = null }) { Text(strings.cancel) }
+            },
+        )
+    }
+
+    pendingSuspendGroup?.let { group ->
+        AlertDialog(
+            onDismissRequest = { pendingSuspendGroup = null },
+            title = { Text("Suspend \"${group.title}\"?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Members won't be able to send messages until unlocked by Admin.")
+                    OutlinedTextField(
+                        value = suspendReason,
+                        onValueChange = { if (it.length <= 200) suspendReason = it },
+                        label = { Text("Reason (optional)") },
+                        placeholder = { Text("Violating community rules") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("suspend_group_reason_input"),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onToggleGroupSuspended(group.id, true, suspendReason)
+                        pendingSuspendGroup = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                ) { Text("Suspend Group") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingSuspendGroup = null }) { Text(strings.cancel) }
+            },
+        )
+    }
+
+    pendingDeleteGroup?.let { group ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteGroup = null },
+            title = { Text("Delete group?") },
+            text = { Text("Permanently delete \"${group.title}\" for all ${group.memberUids.size} members?") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteGroup(group.id)
+                        pendingDeleteGroup = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                ) { Text(strings.delete) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteGroup = null }) { Text(strings.cancel) }
+            },
+        )
+    }
+
+    pendingBanUser?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingBanUser = null },
+            title = { Text("Ban scam phone number?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Remove & permanently ban ${target.phoneNumber} from ${target.displayName}?")
+                    OutlinedTextField(
+                        value = banUserReason,
+                        onValueChange = { if (it.length <= 200) banUserReason = it },
+                        label = { Text("Reason") },
+                        placeholder = { Text("Scam / fraud report") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("ban_user_reason_input"),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onBanPhoneNumber(target.phoneNumber, banUserReason, target.uid)
+                        pendingBanUser = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                ) { Text("Ban Number") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingBanUser = null }) { Text(strings.cancel) }
             },
         )
     }
@@ -717,6 +1008,118 @@ private fun VerificationRequestCard(
                         Icon(Icons.Filled.Verified, null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(strings.confirmAndVerify, maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GroupModerationCard(
+    group: Chat,
+    onSuspendClick: () -> Unit,
+    onUnlockClick: () -> Unit,
+    onDeleteClick: () -> Unit,
+) {
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (group.suspended) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
+            else MaterialTheme.colorScheme.surfaceContainerLow,
+        ),
+        modifier = Modifier.fillMaxWidth().testTag("admin_group_card_${group.id}"),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                KuzAvatar(
+                    name = group.title.ifBlank { "Group" },
+                    colorLong = group.avatarColor,
+                    size = 42.dp,
+                    isGroup = true,
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = group.title.ifBlank { "Group" },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (group.suspended) {
+                            Spacer(Modifier.width(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.error,
+                            ) {
+                                Text(
+                                    text = "SUSPENDED",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = "${group.memberUids.size} members",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (group.suspended && group.suspendedReason.isNotBlank()) {
+                        Text(
+                            text = "Reason: ${group.suspendedReason}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onDeleteClick,
+                    modifier = Modifier.testTag("delete_group_${group.id}"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Delete,
+                        contentDescription = "Delete group",
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                if (group.suspended) {
+                    OutlinedButton(
+                        onClick = onUnlockClick,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.testTag("unlock_group_${group.id}"),
+                    ) {
+                        Icon(Icons.Filled.LockOpen, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Unlock Group")
+                    }
+                } else {
+                    Button(
+                        onClick = onSuspendClick,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                        modifier = Modifier.testTag("suspend_group_${group.id}"),
+                    ) {
+                        Icon(Icons.Filled.Lock, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Suspend Group")
                     }
                 }
             }

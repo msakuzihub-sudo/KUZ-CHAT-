@@ -34,8 +34,9 @@ class VoiceNoteRecorder(private val context: Context) {
                 setAudioSource(MediaRecorder.AudioSource.MIC)
                 setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
                 setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                setAudioEncodingBitRate(64000)
-                setAudioSamplingRate(22050)
+                setAudioChannels(1)
+                setAudioEncodingBitRate(24000)
+                setAudioSamplingRate(16000)
                 setOutputFile(file.absolutePath)
                 prepare()
                 start()
@@ -93,14 +94,17 @@ class VoiceNotePlayer {
     private var mediaPlayer: MediaPlayer? = null
     private var currentPath: String? = null
 
-    fun playOrToggle(path: String, onFinished: () -> Unit): Boolean {
+    fun playOrToggle(path: String, onFinished: () -> Unit, onError: ((String) -> Unit)? = null): Boolean {
         if (currentPath == path && mediaPlayer?.isPlaying == true) {
             stop()
             return false
         }
         stop()
         val file = File(path)
-        if (!file.exists()) return false
+        if (!file.exists()) {
+            onError?.invoke("Audio file not found")
+            return false
+        }
         return try {
             val mp = MediaPlayer().apply {
                 setDataSource(file.absolutePath)
@@ -108,6 +112,12 @@ class VoiceNotePlayer {
                 setOnCompletionListener {
                     stop()
                     onFinished()
+                }
+                setOnErrorListener { _, _, _ ->
+                    stop()
+                    onFinished()
+                    onError?.invoke("Could not play voice note")
+                    true
                 }
                 start()
             }
@@ -117,6 +127,7 @@ class VoiceNotePlayer {
         } catch (e: Exception) {
             Log.w("VoicePlayer", "Failed to play audio: ${e.message}", e)
             stop()
+            onError?.invoke(e.localizedMessage ?: "Playback failed")
             false
         }
     }

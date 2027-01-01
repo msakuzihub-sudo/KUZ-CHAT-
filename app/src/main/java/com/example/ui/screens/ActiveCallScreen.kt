@@ -1,8 +1,17 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,27 +21,26 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideocamOff
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -42,267 +50,376 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.calling.WebRtcCallManager
 import com.example.data.model.ActiveCallSession
 import com.example.data.util.formatDuration
 import com.example.ui.components.KuzAvatar
 import com.example.ui.theme.LocalStrings
 import kotlinx.coroutines.delay
+import org.webrtc.RendererCommon
+import org.webrtc.SurfaceViewRenderer
 
 @Composable
 fun ActiveCallScreen(
     session: ActiveCallSession,
+    currentUserId: String,
     onEndCall: (durationSeconds: Long) -> Unit,
 ) {
-    BackHandler { onEndCall(0L) }
+    val context = LocalContext.current
     val strings = LocalStrings.current
     val isVideo = session.callType == "video"
+
+    var hasMic by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    var hasCamera by remember {
+        mutableStateOf(
+            !isVideo || ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    var permissionsAsked by remember { mutableStateOf(false) }
+
+    val permLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        hasMic = results[Manifest.permission.RECORD_AUDIO] ?: hasMic
+        hasCamera = !isVideo || (results[Manifest.permission.CAMERA] ?: hasCamera)
+        permissionsAsked = true
+    }
+
+    LaunchedEffect(Unit) {
+        val needed = buildList {
+            if (!hasMic) add(Manifest.permission.RECORD_AUDIO)
+            if (isVideo && !hasCamera) add(Manifest.permission.CAMERA)
+        }
+        if (needed.isNotEmpty()) {
+            permLauncher.launch(needed.toTypedArray())
+        } else {
+            permissionsAsked = true
+        }
+    }
+
     var elapsedSeconds by remember { mutableLongStateOf(0L) }
     var muted by remember { mutableStateOf(false) }
     var speakerOn by remember { mutableStateOf(isVideo) }
-    var cameraOn by remember { mutableStateOf(isVideo) }
-    var frontCamera by remember { mutableStateOf(true) }
+    var cameraOff by remember { mutableStateOf(!isVideo) }
+    var finishedSent by remember { mutableStateOf(false) }
 
-    LaunchedEffect(session) {
-        while (true) {
-            delay(1000L)
-            elapsedSeconds += 1L
+    val manager = remember(session.callId, permissionsAsked) {
+        if (!permissionsAsked) null
+        else WebRtcCallManager(
+            context = context,
+            callId = session.callId,
+            currentUserId = currentUserId,
+            callerId = session.callerId,
+            calleeId = session.calleeId,
+            isOutgoing = session.outgoing,
+            isVideoCall = isVideo,
+            hasCameraPermission = hasCamera,
+            hasMicPermission = hasMic,
+        )
+    }
+
+    val callState = manager?.state?.collectAsStateWithLifecycle()?.value
+
+    var localRenderer by remember { mutableStateOf<SurfaceViewRenderer?>(null) }
+    var remoteRenderer by remember { mutableStateOf<SurfaceViewRenderer?>(null) }
+
+    DisposableEffect(manager) {
+        manager?.attachRenderers(localRenderer, remoteRenderer)
+        manager?.start()
+        onDispose {
+            manager?.release()
         }
     }
+
+    LaunchedEffect(manager, localRenderer, remoteRenderer) {
+        manager?.attachRenderers(localRenderer, remoteRenderer)
+    }
+
+    // Count real connected call duration
+    LaunchedEffect(callState?.isConnected) {
+        if (callState?.isConnected == true) {
+            while (true) {
+                delay(1000L)
+                elapsedSeconds += 1L
+            }
+        }
+    }
+
+    // Auto-close when peer declines/hangs up
+    LaunchedEffect(callState?.isEnded) {
+        if (callState?.isEnded == true && !finishedSent) {
+            finishedSent = true
+            delay(600L)
+            onEndCall(elapsedSeconds)
+        }
+    }
+
+    val hangUpAction: () -> Unit = {
+        if (!finishedSent) {
+            finishedSent = true
+            manager?.hangUp("ended")
+            onEndCall(elapsedSeconds)
+        }
+    }
+
+    BackHandler { hangUpAction() }
+
+    val infiniteTransition = rememberInfiniteTransition(label = "call_pulse")
+    val pulse by infiniteTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.22f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1100, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "pulse_scale",
+    )
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(
-                if (isVideo) {
-                    Brush.radialGradient(
-                        colors = listOf(Color(0xFF0A4F45), Color(0xFF0B141A), Color(0xFF050A0D))
-                    )
-                } else {
-                    Brush.verticalGradient(
-                        colors = listOf(Color(0xFF075E54), Color(0xFF0B141A))
-                    )
-                }
-            )
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .navigationBarsPadding(),
+                Brush.verticalGradient(
+                    colors = listOf(Color(0xFF0B2E2B), Color(0xFF0B141A), Color(0xFF071014))
+                )
+            ),
     ) {
-        // Floating PiP Self-Preview Card for Video Calls
-        if (isVideo) {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = if (cameraOn) {
-                    if (frontCamera) Color(0xFF1A3A36) else Color(0xFF23303D)
-                } else {
-                    Color(0xFF11191E)
+        // Full-screen Remote Video Surface
+        if (isVideo && manager != null) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    SurfaceViewRenderer(ctx).apply {
+                        init(manager.eglBase.eglBaseContext, null)
+                        setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
+                        setEnableHardwareScaler(true)
+                        remoteRenderer = this
+                    }
                 },
-                shadowElevation = 6.dp,
+                onRelease = { view ->
+                    try { view.release() } catch (_: Exception) {}
+                },
+            )
+        }
+
+        // Overlay scrim when no remote video yet so text & avatar are crisp
+        if (!isVideo || callState?.hasRemoteVideo != true) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color(0xFF0B2E2B).copy(alpha = 0.92f),
+                                Color(0xFF0B141A).copy(alpha = 0.95f),
+                            )
+                        )
+                    )
+            )
+        }
+
+        // Local Camera PiP preview in top-right corner
+        if (isVideo && !cameraOff && manager != null && callState?.hasLocalVideo == true) {
+            AndroidView(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(top = 18.dp, end = 16.dp)
-                    .width(108.dp)
-                    .height(148.dp)
-                    .border(1.5.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(18.dp))
-                    .clip(RoundedCornerShape(18.dp))
-                    .testTag("video_pip_preview"),
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxSize().padding(10.dp),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Icon(
-                        imageVector = if (cameraOn) Icons.Filled.Videocam else Icons.Filled.VideocamOff,
-                        contentDescription = if (cameraOn) "Self camera active" else "Self camera off",
-                        tint = Color.White.copy(alpha = if (cameraOn) 0.9f else 0.5f),
-                        modifier = Modifier.size(30.dp),
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = when {
-                            !cameraOn -> "Camera Off"
-                            frontCamera -> "You • Front"
-                            else -> "You • Back"
-                        },
-                        color = Color.White.copy(alpha = 0.85f),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        textAlign = TextAlign.Center,
-                    )
-                }
-            }
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(top = 16.dp, end = 16.dp)
+                    .size(width = 104.dp, height = 148.dp)
+                    .clip(RoundedCornerShape(16.dp)),
+                factory = { ctx ->
+                    SurfaceViewRenderer(ctx).apply {
+                        init(manager.eglBase.eglBaseContext, null)
+                        setMirror(true)
+                        setZOrderMediaOverlay(true)
+                        setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
+                        setEnableHardwareScaler(true)
+                        localRenderer = this
+                    }
+                },
+                onRelease = { view ->
+                    try { view.release() } catch (_: Exception) {}
+                },
+            )
         }
 
         Column(
-            modifier = Modifier.fillMaxSize().padding(24.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(horizontal = 24.dp, vertical = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            Spacer(Modifier.height(if (isVideo) 20.dp else 28.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = if (isVideo) Modifier.fillMaxWidth() else Modifier,
-            ) {
-                Column(
-                    horizontalAlignment = if (isVideo) Alignment.Start else Alignment.CenterHorizontally,
-                ) {
-                    Surface(
-                        color = Color.White.copy(alpha = 0.14f),
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Text(
-                            text = if (isVideo) "HD ${strings.videoCall} Call" else "${strings.voiceCall} Call",
-                            color = Color.White,
-                            style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            // Top Info
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = if (isVideo) strings.videoCall else strings.voiceCall,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color.White.copy(alpha = 0.8f),
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = session.peerName,
+                    style = MaterialTheme.typography.headlineLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = when {
+                        !permissionsAsked -> "Requesting mic/camera..."
+                        callState?.isConnected == true -> formatDuration(elapsedSeconds)
+                        callState?.error != null -> callState.error
+                        else -> callState?.statusText ?: if (session.outgoing) "Ringing..." else "Connecting..."
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White.copy(alpha = 0.85f),
+                )
+            }
+
+            // Center pulsing avatar (shown for voice calls or before remote video connects)
+            if (!isVideo || callState?.hasRemoteVideo != true) {
+                Box(contentAlignment = Alignment.Center) {
+                    if (callState?.isConnected != true) {
+                        Box(
+                            modifier = Modifier
+                                .size(156.dp)
+                                .scale(pulse)
+                                .background(Color(0xFF25D366).copy(alpha = 0.14f), CircleShape),
                         )
                     }
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        text = session.peerName,
-                        color = Color.White,
-                        style = MaterialTheme.typography.headlineMedium,
-                        textAlign = if (isVideo) TextAlign.Start else TextAlign.Center,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = if (elapsedSeconds < 2L) strings.calling else formatDuration(elapsedSeconds),
-                        color = Color.White.copy(alpha = 0.85f),
-                        style = MaterialTheme.typography.titleMedium,
+                    KuzAvatar(
+                        name = session.peerName,
+                        colorLong = session.peerAvatarColor,
+                        size = 114.dp,
                     )
                 }
+            } else {
+                Spacer(Modifier.height(1.dp))
             }
 
-            Spacer(Modifier.weight(1f))
-
-            // Remote feed stage / avatar
-            Box(contentAlignment = Alignment.Center) {
-                if (isVideo) {
-                    Box(
-                        modifier = Modifier
-                            .size(180.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.06f))
-                    )
-                }
-                KuzAvatar(
-                    name = session.peerName,
-                    colorLong = session.peerAvatarColor,
-                    size = 132.dp,
-                )
-            }
-
-            Spacer(Modifier.height(20.dp))
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = Color.White.copy(alpha = 0.12f),
-            ) {
-                Text(
-                    text = strings.localCallNote,
-                    color = Color.White.copy(alpha = 0.88f),
-                    style = MaterialTheme.typography.labelSmall,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                )
-            }
-
-            Spacer(Modifier.weight(1f))
-
-            // Controls dock
+            // Bottom Controls Dock
             Surface(
                 shape = RoundedCornerShape(32.dp),
-                color = Color(0xFF1F2C34).copy(alpha = 0.94f),
+                color = Color(0xFF1F2C34).copy(alpha = 0.92f),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp, horizontal = 12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 14.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Surface(
-                        onClick = { muted = !muted },
-                        shape = CircleShape,
-                        color = if (muted) Color.White else Color.White.copy(alpha = 0.16f),
-                        modifier = Modifier.size(52.dp).testTag("call_mute_button"),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = if (muted) Icons.Filled.MicOff else Icons.Filled.Mic,
-                                contentDescription = "Mute",
-                                tint = if (muted) Color.Black else Color.White,
-                            )
-                        }
-                    }
-
+                    CallControlCircle(
+                        icon = if (muted) Icons.Filled.MicOff else Icons.Filled.Mic,
+                        label = strings.mute,
+                        active = muted,
+                        onClick = {
+                            muted = !muted
+                            manager?.setMuted(muted)
+                        },
+                    )
                     if (isVideo) {
+                        CallControlCircle(
+                            icon = if (cameraOff) Icons.Filled.VideocamOff else Icons.Filled.Videocam,
+                            label = "Camera",
+                            active = cameraOff,
+                            onClick = {
+                                cameraOff = !cameraOff
+                                manager?.setCameraEnabled(!cameraOff)
+                            },
+                        )
+                        CallControlCircle(
+                            icon = Icons.Filled.Cameraswitch,
+                            label = "Flip",
+                            active = false,
+                            onClick = { manager?.switchCamera() },
+                        )
+                    } else {
+                        CallControlCircle(
+                            icon = Icons.AutoMirrored.Filled.VolumeUp,
+                            label = strings.speaker,
+                            active = speakerOn,
+                            onClick = {
+                                speakerOn = !speakerOn
+                                manager?.setSpeakerOn(speakerOn)
+                            },
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Surface(
-                            onClick = { cameraOn = !cameraOn },
+                            onClick = hangUpAction,
                             shape = CircleShape,
-                            color = if (!cameraOn) Color.White else Color.White.copy(alpha = 0.16f),
-                            modifier = Modifier.size(52.dp).testTag("call_camera_toggle"),
+                            color = Color(0xFFDC2626),
+                            modifier = Modifier.size(56.dp).testTag("end_call_button"),
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    imageVector = if (cameraOn) Icons.Filled.Videocam else Icons.Filled.VideocamOff,
-                                    contentDescription = "Camera",
-                                    tint = if (!cameraOn) Color.Black else Color.White,
-                                )
-                            }
-                        }
-
-                        Surface(
-                            onClick = { frontCamera = !frontCamera },
-                            shape = CircleShape,
-                            color = Color.White.copy(alpha = 0.16f),
-                            modifier = Modifier.size(52.dp).testTag("call_flip_camera_button"),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Filled.Cameraswitch,
-                                    contentDescription = strings.flipCamera,
+                                    imageVector = Icons.Filled.CallEnd,
+                                    contentDescription = strings.endCall,
                                     tint = Color.White,
+                                    modifier = Modifier.size(28.dp),
                                 )
                             }
                         }
-                    }
-
-                    Surface(
-                        onClick = { speakerOn = !speakerOn },
-                        shape = CircleShape,
-                        color = if (speakerOn) Color.White else Color.White.copy(alpha = 0.16f),
-                        modifier = Modifier.size(52.dp).testTag("call_speaker_button"),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Filled.VolumeUp,
-                                contentDescription = "Speaker",
-                                tint = if (speakerOn) Color.Black else Color.White,
-                            )
-                        }
-                    }
-
-                    Surface(
-                        onClick = { onEndCall(elapsedSeconds) },
-                        shape = CircleShape,
-                        color = Color(0xFFE53935),
-                        modifier = Modifier.size(56.dp).testTag("end_call_button"),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Filled.CallEnd,
-                                contentDescription = strings.callEnded,
-                                tint = Color.White,
-                                modifier = Modifier.size(28.dp),
-                            )
-                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = strings.endCall,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.8f),
+                        )
                     }
                 }
             }
-            Spacer(Modifier.height(10.dp))
         }
+    }
+}
+
+@Composable
+private fun CallControlCircle(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit,
+) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Surface(
+            onClick = onClick,
+            shape = CircleShape,
+            color = if (active) Color.White else Color.White.copy(alpha = 0.14f),
+            modifier = Modifier.size(52.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = if (active) Color(0xFF0B141A) else Color.White,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White.copy(alpha = 0.8f),
+        )
     }
 }
