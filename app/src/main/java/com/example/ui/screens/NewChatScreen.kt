@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Check
@@ -54,6 +55,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.model.PublicProfile
 import com.example.data.model.SavedContact
+import com.example.data.model.findMatchingProfileByPhone
 import com.example.data.model.phoneMatchesQuery
 import com.example.data.util.UiState
 import com.example.ui.components.KuzAvatar
@@ -68,6 +70,7 @@ fun NewChatScreen(
     profilesState: UiState<List<PublicProfile>>,
     contactsState: UiState<List<SavedContact>>,
     startInGroupMode: Boolean = false,
+    isAdmin: Boolean = false,
     onBack: () -> Unit,
     onSelectSelfChat: () -> Unit,
     onOpenSavedContacts: () -> Unit,
@@ -79,19 +82,20 @@ fun NewChatScreen(
     val strings = LocalStrings.current
     val context = LocalContext.current
     var query by remember { mutableStateOf("") }
-    var isGroupMode by remember { mutableStateOf(startInGroupMode) }
+    var isGroupMode by remember { mutableStateOf(startInGroupMode && isAdmin) }
     var groupName by remember { mutableStateOf("") }
     var groupDesc by remember { mutableStateOf("") }
     val selectedUids = remember { mutableStateListOf<String>() }
 
-    val peers = (profilesState as? UiState.Success)?.data
+    val allOtherProfiles = (profilesState as? UiState.Success)?.data
         ?.filter { it.uid != currentUserId }
-        ?.filter {
-            query.isBlank() ||
-                it.displayName.contains(query, ignoreCase = true) ||
-                phoneMatchesQuery(it.phoneNumber, it.phoneDigits, query)
-        }
         .orEmpty()
+
+    val peers = allOtherProfiles.filter {
+        query.isBlank() ||
+            it.displayName.contains(query, ignoreCase = true) ||
+            phoneMatchesQuery(it.phoneNumber, it.phoneDigits, query)
+    }
 
     val savedContacts = (contactsState as? UiState.Success)?.data
         ?.filter {
@@ -188,25 +192,27 @@ fun NewChatScreen(
                 contentPadding = PaddingValues(bottom = 24.dp),
             ) {
                 if (!isGroupMode) {
-                    item(key = "new_group_action") {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { isGroupMode = true }
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(46.dp),
+                    if (isAdmin) {
+                        item(key = "new_group_action") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { isGroupMode = true }
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Filled.GroupAdd, null, tint = Color.White)
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(46.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Filled.GroupAdd, null, tint = Color.White)
+                                    }
                                 }
+                                Spacer(Modifier.width(14.dp))
+                                Text(strings.newGroup, style = MaterialTheme.typography.titleMedium)
                             }
-                            Spacer(Modifier.width(14.dp))
-                            Text(strings.newGroup, style = MaterialTheme.typography.titleMedium)
                         }
                     }
 
@@ -282,47 +288,74 @@ fun NewChatScreen(
                             SectionHeader(strings.savedContacts)
                         }
                         items(savedContacts, key = { "saved_${it.id}" }) { contact ->
+                            val matchedPeer = remember(allOtherProfiles, contact.phoneNumber) {
+                                findMatchingProfileByPhone(allOtherProfiles, contact.phoneNumber, currentUserId)
+                            }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                    .clickable {
+                                        if (matchedPeer != null) {
+                                            onSelectPeer(matchedPeer)
+                                        } else {
+                                            val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${contact.phoneNumber}"))
+                                            context.startActivity(intent)
+                                        }
+                                    }
+                                    .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)
+                                    .testTag("new_chat_saved_${contact.id}"),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 KuzAvatar(
                                     name = contact.name,
-                                    colorLong = contact.avatarColor,
+                                    colorLong = matchedPeer?.avatarColor ?: contact.avatarColor,
+                                    photoUrl = matchedPeer?.photoUrl.orEmpty(),
                                     size = 44.dp,
+                                    showOnlineDot = matchedPeer?.online == true,
                                 )
                                 Spacer(Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(contact.name, style = MaterialTheme.typography.titleMedium)
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(contact.name, style = MaterialTheme.typography.titleMedium)
+                                        if (matchedPeer?.verified == true) {
+                                            Spacer(Modifier.width(4.dp))
+                                            VerifiedBadge(size = 15.dp)
+                                        }
+                                    }
                                     Text(
-                                        contact.phoneNumber,
+                                        text = if (matchedPeer != null) "${contact.phoneNumber} • On Kuz Chat" else contact.phoneNumber,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = if (matchedPeer != null) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
-                                IconButton(
-                                    onClick = {
-                                        val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${contact.phoneNumber}"))
-                                        context.startActivity(intent)
-                                    },
-                                ) {
-                                    Icon(Icons.Filled.Phone, strings.dial, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                IconButton(
-                                    onClick = {
-                                        onStartCall(contact.id, contact.name, contact.avatarColor, "voice")
-                                    },
-                                ) {
-                                    Icon(Icons.Filled.Call, strings.voiceCall, tint = MaterialTheme.colorScheme.primary)
-                                }
-                                IconButton(
-                                    onClick = {
-                                        onStartCall(contact.id, contact.name, contact.avatarColor, "video")
-                                    },
-                                ) {
-                                    Icon(Icons.Filled.Videocam, strings.videoCall, tint = MaterialTheme.colorScheme.primary)
+                                if (matchedPeer != null) {
+                                    IconButton(onClick = { onSelectPeer(matchedPeer) }) {
+                                        Icon(Icons.AutoMirrored.Filled.Chat, "Chat", tint = MaterialTheme.colorScheme.primary)
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            onStartCall(matchedPeer.uid, matchedPeer.displayName.ifBlank { contact.name }, matchedPeer.avatarColor, "voice")
+                                        },
+                                    ) {
+                                        Icon(Icons.Filled.Call, strings.voiceCall, tint = MaterialTheme.colorScheme.primary)
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            onStartCall(matchedPeer.uid, matchedPeer.displayName.ifBlank { contact.name }, matchedPeer.avatarColor, "video")
+                                        },
+                                    ) {
+                                        Icon(Icons.Filled.Videocam, strings.videoCall, tint = MaterialTheme.colorScheme.primary)
+                                    }
+                                } else {
+                                    IconButton(
+                                        onClick = {
+                                            val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${contact.phoneNumber}"))
+                                            context.startActivity(intent)
+                                        },
+                                    ) {
+                                        Icon(Icons.Filled.Phone, strings.dial, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
                                 }
                             }
                         }
@@ -403,6 +436,11 @@ fun NewChatScreen(
                                     },
                                 )
                             } else {
+                                IconButton(
+                                    onClick = { onSelectPeer(person) },
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.Chat, "Chat", tint = MaterialTheme.colorScheme.primary)
+                                }
                                 IconButton(
                                     onClick = {
                                         onStartCall(person.uid, person.displayName, person.avatarColor, "voice")

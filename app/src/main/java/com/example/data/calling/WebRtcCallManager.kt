@@ -95,13 +95,15 @@ class WebRtcCallManager(
 
     fun attachRenderers(local: SurfaceViewRenderer?, remote: SurfaceViewRenderer?) {
         if (released) return
-        localRenderer = local
-        remoteRenderer = remote
-        local?.let {
-            localVideoTrack?.addSink(it)
+        if (localRenderer !== local) {
+            localRenderer?.let { try { localVideoTrack?.removeSink(it) } catch (_: Exception) {} }
+            localRenderer = local
+            local?.let { try { localVideoTrack?.addSink(it) } catch (_: Exception) {} }
         }
-        remote?.let {
-            remoteVideoTrack?.addSink(it)
+        if (remoteRenderer !== remote) {
+            remoteRenderer?.let { try { remoteVideoTrack?.removeSink(it) } catch (_: Exception) {} }
+            remoteRenderer = remote
+            remote?.let { try { remoteVideoTrack?.addSink(it) } catch (_: Exception) {} }
         }
     }
 
@@ -338,9 +340,15 @@ class WebRtcCallManager(
         }
 
         val remoteCandSub = if (isOutgoing) "calleeCandidates" else "callerCandidates"
+        val authFilterField = if (isOutgoing) "callerId" else "calleeId"
         remoteCandidateListener = callDocRef.collection(remoteCandSub)
+            .whereEqualTo(authFilterField, currentUserId)
             .addSnapshotListener { snap, error ->
-                if (released || error != null || snap == null) return@addSnapshotListener
+                if (error != null) {
+                    Log.w("WebRtcCall", "Remote ICE listener error: ${error.message}")
+                    return@addSnapshotListener
+                }
+                if (released || snap == null) return@addSnapshotListener
                 for (change in snap.documentChanges) {
                     if (change.type == DocumentChange.Type.ADDED) {
                         val doc = change.document

@@ -19,13 +19,16 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Unarchive
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.GroupAdd
@@ -66,8 +69,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.ui.platform.LocalContext
 import com.example.data.model.Announcement
 import com.example.data.model.ChatRowItem
+import com.example.data.model.PublicProfile
+import com.example.data.model.SavedContact
+import com.example.data.model.findMatchingProfileByPhone
 import com.example.data.model.phoneMatchesQuery
 import com.example.data.util.UiState
 import com.example.data.util.friendlyTimestamp
@@ -75,6 +84,7 @@ import com.example.ui.components.KuzAvatar
 import com.example.ui.components.KuzEmptyState
 import com.example.ui.components.KuzSearchBar
 import com.example.ui.components.ReadReceiptIcon
+import com.example.ui.components.SectionHeader
 import com.example.ui.components.UnreadBadge
 import com.example.ui.components.VerifiedBadge
 import com.example.ui.theme.KuzTheme
@@ -85,12 +95,16 @@ import com.example.ui.theme.LocalStrings
 fun ChatsTabScreen(
     currentUserId: String,
     chatsState: UiState<List<ChatRowItem>>,
+    allProfiles: List<PublicProfile> = emptyList(),
+    savedContacts: List<SavedContact> = emptyList(),
     announcementsState: UiState<List<Announcement>> = UiState.Success(emptyList()),
     canPostAnnouncements: Boolean = false,
     isAdmin: Boolean = false,
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
     onOpenChat: (String) -> Unit,
+    onSelectPeer: (PublicProfile) -> Unit = {},
+    onStartCall: (peerId: String, peerName: String, color: Long, callType: String) -> Unit = { _, _, _, _ -> },
     onNewChatClick: () -> Unit,
     onNewGroupClick: () -> Unit,
     onOpenSelfChat: () -> Unit,
@@ -102,6 +116,7 @@ fun ChatsTabScreen(
     onDeleteChat: (ChatRowItem) -> Unit,
 ) {
     val strings = LocalStrings.current
+    val context = LocalContext.current
     var activeFilter by remember { mutableStateOf("all") } // all | unread | groups
     var showArchived by remember { mutableStateOf(false) }
     var dismissedAnnouncementId by remember { mutableStateOf<String?>(null) }
@@ -183,6 +198,34 @@ fun ChatsTabScreen(
                         else -> true
                     }
                     matchSearch && (showArchived || matchFilter)
+                }
+
+                val matchedProfiles = if (searchQuery.isBlank() || showArchived) {
+                    emptyList()
+                } else {
+                    allProfiles.filter { profile ->
+                        profile.uid != currentUserId && (
+                            profile.displayName.contains(searchQuery, ignoreCase = true) ||
+                                phoneMatchesQuery(profile.phoneNumber, profile.phoneDigits, searchQuery)
+                            )
+                    }.sortedBy { it.displayName.lowercase() }
+                }
+
+                val matchedProfileUids = matchedProfiles.map { it.uid }.toSet()
+                val matchedSaved = if (searchQuery.isBlank() || showArchived) {
+                    emptyList()
+                } else {
+                    savedContacts.mapNotNull { contact ->
+                        val matchesText = contact.name.contains(searchQuery, ignoreCase = true) ||
+                            phoneMatchesQuery(contact.phoneNumber, "", searchQuery)
+                        if (!matchesText) {
+                            null
+                        } else {
+                            val peer = findMatchingProfileByPhone(allProfiles, contact.phoneNumber, currentUserId)
+                            if (peer != null && peer.uid in matchedProfileUids) null
+                            else contact to peer
+                        }
+                    }
                 }
 
                 LazyColumn(
@@ -298,7 +341,7 @@ fun ChatsTabScreen(
                         }
                     }
 
-                    if (filtered.isEmpty() && allRows.isEmpty()) {
+                    if (filtered.isEmpty() && allRows.isEmpty() && searchQuery.isBlank()) {
                         item(key = "empty_state") {
                             val previewPainter = if (LocalInspectionMode.current) {
                                 painterResource(R.drawable.img_empty_chats)
@@ -339,38 +382,93 @@ fun ChatsTabScreen(
                                             ) {
                                                 Text(strings.newChat)
                                             }
-                                            OutlinedButton(
-                                                onClick = onNewGroupClick,
-                                                shape = RoundedCornerShape(24.dp),
-                                            ) {
-                                                Icon(Icons.Outlined.GroupAdd, null, Modifier.size(16.dp))
-                                                Spacer(Modifier.width(6.dp))
-                                                Text(strings.newGroup)
+                                            if (isAdmin) {
+                                                OutlinedButton(
+                                                    onClick = onNewGroupClick,
+                                                    shape = RoundedCornerShape(24.dp),
+                                                ) {
+                                                    Icon(Icons.Outlined.GroupAdd, null, Modifier.size(16.dp))
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text(strings.newGroup)
+                                                }
                                             }
                                         }
                                     }
                                 },
                             )
                         }
-                    } else if (filtered.isEmpty()) {
+                    } else if (filtered.isEmpty() && matchedProfiles.isEmpty() && matchedSaved.isEmpty()) {
                         item(key = "empty_filter") {
                             KuzEmptyState(
-                                title = strings.searchPlaceholder,
-                                subtitle = strings.emptyChatsSubtitle,
+                                title = "No chats or people found",
+                                subtitle = "Try a different name or phone number",
                                 iconContent = {},
                             )
                         }
                     } else {
-                        items(filtered, key = { it.chat.id }) { row ->
-                            ChatListRow(
-                                row = row,
-                                currentUserId = currentUserId,
-                                onClick = { onOpenChat(row.chat.id) },
-                                onTogglePin = { onTogglePin(row) },
-                                onToggleArchive = { onToggleArchive(row) },
-                                onToggleMute = { onToggleMute(row) },
-                                onDelete = { onDeleteChat(row) },
-                            )
+                        if (filtered.isNotEmpty()) {
+                            items(filtered, key = { it.chat.id }) { row ->
+                                ChatListRow(
+                                    row = row,
+                                    currentUserId = currentUserId,
+                                    onClick = { onOpenChat(row.chat.id) },
+                                    onTogglePin = { onTogglePin(row) },
+                                    onToggleArchive = { onToggleArchive(row) },
+                                    onToggleMute = { onToggleMute(row) },
+                                    onDelete = { onDeleteChat(row) },
+                                )
+                            }
+                        }
+
+                        if (matchedProfiles.isNotEmpty()) {
+                            item(key = "search_people_header") {
+                                SectionHeader("People on Kuz Chat")
+                            }
+                            items(matchedProfiles, key = { "peer_${it.uid}" }) { peer ->
+                                SearchPeerRow(
+                                    profile = peer,
+                                    onChat = { onSelectPeer(peer) },
+                                    onVoiceCall = {
+                                        onStartCall(peer.uid, peer.displayName, peer.avatarColor, "voice")
+                                    },
+                                    onVideoCall = {
+                                        onStartCall(peer.uid, peer.displayName, peer.avatarColor, "video")
+                                    },
+                                )
+                            }
+                        }
+
+                        if (matchedSaved.isNotEmpty()) {
+                            item(key = "search_saved_header") {
+                                SectionHeader("Saved Contacts")
+                            }
+                            items(matchedSaved, key = { "saved_${it.first.id}" }) { (contact, matchedPeer) ->
+                                SearchSavedContactRow(
+                                    contact = contact,
+                                    matchedPeer = matchedPeer,
+                                    onChat = {
+                                        if (matchedPeer != null) {
+                                            onSelectPeer(matchedPeer)
+                                        } else {
+                                            val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${contact.phoneNumber}"))
+                                            runCatching { context.startActivity(intent) }
+                                        }
+                                    },
+                                    onVoiceCall = {
+                                        if (matchedPeer != null) {
+                                            onStartCall(matchedPeer.uid, contact.name, matchedPeer.avatarColor, "voice")
+                                        } else {
+                                            val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${contact.phoneNumber}"))
+                                            runCatching { context.startActivity(intent) }
+                                        }
+                                    },
+                                    onVideoCall = {
+                                        if (matchedPeer != null) {
+                                            onStartCall(matchedPeer.uid, contact.name, matchedPeer.avatarColor, "video")
+                                        }
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -627,6 +725,198 @@ private fun ChatListRow(
     }
     HorizontalDivider(
         modifier = Modifier.padding(start = 82.dp),
+        color = KuzTheme.colors.divider.copy(alpha = 0.7f),
+    )
+}
+
+@Composable
+private fun SearchPeerRow(
+    profile: PublicProfile,
+    onChat: () -> Unit,
+    onVoiceCall: () -> Unit,
+    onVideoCall: () -> Unit,
+) {
+    Surface(
+        onClick = onChat,
+        color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("search_peer_row_${profile.uid}"),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            KuzAvatar(
+                name = profile.displayName,
+                colorLong = profile.avatarColor,
+                photoUrl = profile.photoUrl,
+                size = 48.dp,
+                showOnlineDot = profile.online,
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = profile.displayName,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (profile.verified) {
+                        Spacer(Modifier.width(4.dp))
+                        VerifiedBadge(size = 15.dp)
+                    }
+                }
+                Text(
+                    text = profile.phoneNumber.ifBlank { profile.about.ifBlank { "Tap to start conversation" } },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            IconButton(
+                onClick = onChat,
+                modifier = Modifier.testTag("search_peer_chat_${profile.uid}"),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Chat,
+                    contentDescription = "Start conversation",
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
+            IconButton(
+                onClick = onVoiceCall,
+                modifier = Modifier.testTag("search_peer_voice_${profile.uid}"),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Call,
+                    contentDescription = "Voice call",
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
+            IconButton(
+                onClick = onVideoCall,
+                modifier = Modifier.testTag("search_peer_video_${profile.uid}"),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Videocam,
+                    contentDescription = "Video call",
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
+    }
+    HorizontalDivider(
+        modifier = Modifier.padding(start = 76.dp),
+        color = KuzTheme.colors.divider.copy(alpha = 0.7f),
+    )
+}
+
+@Composable
+private fun SearchSavedContactRow(
+    contact: SavedContact,
+    matchedPeer: PublicProfile?,
+    onChat: () -> Unit,
+    onVoiceCall: () -> Unit,
+    onVideoCall: () -> Unit,
+) {
+    Surface(
+        onClick = onChat,
+        color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("search_saved_row_${contact.id}"),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            KuzAvatar(
+                name = contact.name,
+                colorLong = matchedPeer?.avatarColor ?: contact.avatarColor,
+                photoUrl = matchedPeer?.photoUrl.orEmpty(),
+                size = 48.dp,
+                showOnlineDot = matchedPeer?.online == true,
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = contact.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (matchedPeer?.verified == true) {
+                        Spacer(Modifier.width(4.dp))
+                        VerifiedBadge(size = 15.dp)
+                    }
+                }
+                Text(
+                    text = if (matchedPeer != null) "${contact.phoneNumber} • On Kuz Chat"
+                    else "${contact.phoneNumber} • Not on Kuz Chat yet",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (matchedPeer != null) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (matchedPeer != null) {
+                IconButton(
+                    onClick = onChat,
+                    modifier = Modifier.testTag("search_saved_chat_${contact.id}"),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Chat,
+                        contentDescription = "Start conversation",
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                IconButton(
+                    onClick = onVoiceCall,
+                    modifier = Modifier.testTag("search_saved_voice_${contact.id}"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Call,
+                        contentDescription = "Voice call",
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                IconButton(
+                    onClick = onVideoCall,
+                    modifier = Modifier.testTag("search_saved_video_${contact.id}"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Videocam,
+                        contentDescription = "Video call",
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            } else {
+                IconButton(
+                    onClick = onVoiceCall,
+                    modifier = Modifier.testTag("search_saved_dial_${contact.id}"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Call,
+                        contentDescription = "Dial phone number",
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+        }
+    }
+    HorizontalDivider(
+        modifier = Modifier.padding(start = 76.dp),
         color = KuzTheme.colors.divider.copy(alpha = 0.7f),
     )
 }

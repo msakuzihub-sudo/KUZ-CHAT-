@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Delete
@@ -53,22 +54,29 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.data.model.PublicProfile
 import com.example.data.model.SavedContact
+import com.example.data.model.findMatchingProfileByPhone
 import com.example.data.util.UiState
 import com.example.ui.components.KuzAvatar
 import com.example.ui.components.KuzEmptyState
+import com.example.ui.components.VerifiedBadge
 import com.example.ui.theme.KuzTheme
 import com.example.ui.theme.LocalStrings
 
 @Composable
 fun SavedContactsScreen(
+    currentUserId: String = "",
+    allProfiles: List<PublicProfile> = emptyList(),
     contactsState: UiState<List<SavedContact>>,
     onBack: () -> Unit,
     onSaveContact: (name: String, phone: String, notes: String) -> Unit,
     onUpdateContact: (contactId: String, name: String, phone: String, notes: String) -> Unit,
     onDeleteContact: (String) -> Unit,
+    onChatWithPeer: (PublicProfile) -> Unit = {},
     onStartCall: (peerId: String, peerName: String, peerAvatarColor: Long, callType: String) -> Unit,
 ) {
     BackHandler { onBack() }
@@ -132,41 +140,87 @@ fun SavedContactsScreen(
                 contentPadding = PaddingValues(bottom = 96.dp),
             ) {
                 items(contacts, key = { it.id }) { contact ->
+                    val matchedPeer = remember(allProfiles, contact.phoneNumber, currentUserId) {
+                        findMatchingProfileByPhone(allProfiles, contact.phoneNumber, currentUserId)
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
-                                editingContact = contact
-                                showDialog = true
+                                if (matchedPeer != null) {
+                                    onChatWithPeer(matchedPeer)
+                                } else {
+                                    editingContact = contact
+                                    showDialog = true
+                                }
                             }
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                            .padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 12.dp)
+                            .testTag("saved_contact_row_${contact.id}"),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        KuzAvatar(name = contact.name, colorLong = contact.avatarColor, size = 48.dp)
+                        KuzAvatar(
+                            name = contact.name,
+                            colorLong = matchedPeer?.avatarColor ?: contact.avatarColor,
+                            photoUrl = matchedPeer?.photoUrl.orEmpty(),
+                            size = 48.dp,
+                            showOnlineDot = matchedPeer?.online == true,
+                        )
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(contact.name, style = MaterialTheme.typography.titleMedium)
-                            Text(contact.phoneNumber, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-                            if (contact.notes.isNotBlank()) {
-                                Text(contact.notes, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(contact.name, style = MaterialTheme.typography.titleMedium)
+                                if (matchedPeer?.verified == true) {
+                                    Spacer(Modifier.width(4.dp))
+                                    VerifiedBadge(size = 15.dp)
+                                }
+                            }
+                            Text(
+                                contact.phoneNumber,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(
+                                text = when {
+                                    matchedPeer != null -> "On Kuz Chat • Tap to start conversation"
+                                    contact.notes.isNotBlank() -> contact.notes
+                                    else -> "Not on Kuz Chat yet • Tap to edit"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (matchedPeer != null) FontWeight.Medium else FontWeight.Normal,
+                                color = if (matchedPeer != null) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (matchedPeer != null) {
+                            IconButton(
+                                onClick = { onChatWithPeer(matchedPeer) },
+                                modifier = Modifier.testTag("chat_saved_contact_${contact.id}"),
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.Chat, "Chat", tint = MaterialTheme.colorScheme.primary)
+                            }
+                            IconButton(onClick = {
+                                onStartCall(matchedPeer.uid, matchedPeer.displayName.ifBlank { contact.name }, matchedPeer.avatarColor, "voice")
+                            }) {
+                                Icon(Icons.Filled.Call, strings.voiceCall, tint = MaterialTheme.colorScheme.primary)
+                            }
+                            IconButton(onClick = {
+                                onStartCall(matchedPeer.uid, matchedPeer.displayName.ifBlank { contact.name }, matchedPeer.avatarColor, "video")
+                            }) {
+                                Icon(Icons.Filled.Videocam, strings.videoCall, tint = MaterialTheme.colorScheme.primary)
+                            }
+                        } else {
+                            IconButton(onClick = {
+                                val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${contact.phoneNumber}"))
+                                context.startActivity(intent)
+                            }) {
+                                Icon(Icons.Filled.Phone, strings.dial, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
-                        // Open system dialer (zero permission!)
                         IconButton(onClick = {
-                            val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${contact.phoneNumber}"))
-                            context.startActivity(intent)
+                            editingContact = contact
+                            showDialog = true
                         }) {
-                            Icon(Icons.Filled.Phone, strings.dial, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        IconButton(onClick = {
-                            onStartCall(contact.id, contact.name, contact.avatarColor, "voice")
-                        }) {
-                            Icon(Icons.Filled.Call, strings.voiceCall, tint = MaterialTheme.colorScheme.primary)
-                        }
-                        IconButton(onClick = {
-                            onStartCall(contact.id, contact.name, contact.avatarColor, "video")
-                        }) {
-                            Icon(Icons.Filled.Videocam, strings.videoCall, tint = MaterialTheme.colorScheme.primary)
+                            Icon(Icons.Filled.Edit, strings.edit, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                     HorizontalDivider(modifier = Modifier.padding(start = 76.dp), color = KuzTheme.colors.divider)

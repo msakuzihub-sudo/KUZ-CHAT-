@@ -14,6 +14,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -49,6 +50,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
@@ -64,6 +66,7 @@ import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -132,8 +135,10 @@ import com.example.ui.components.KuzCloudImage
 import com.example.ui.components.KuzCloudVideoPlayer
 import com.example.ui.components.ReadReceiptIcon
 import com.example.ui.components.VerifiedBadge
+import com.example.ui.theme.ChatThemePresets
 import com.example.ui.theme.KuzTheme
 import com.example.ui.theme.LocalStrings
+import com.example.ui.theme.chatThemeById
 import com.example.ui.viewmodel.ChatDetailViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -149,6 +154,7 @@ fun ChatDetailScreen(
     allProfiles: List<PublicProfile>,
     starredMessages: List<StarredMessage>,
     wallpaperStyle: String,
+    onSetWallpaper: (String) -> Unit = {},
     onBack: () -> Unit,
     onOpenInfo: (String) -> Unit,
     onStartCall: (peerId: String, peerName: String, peerAvatarColor: Long, callType: String) -> Unit,
@@ -156,6 +162,12 @@ fun ChatDetailScreen(
     BackHandler { onBack() }
     val strings = LocalStrings.current
     val context = LocalContext.current
+    val chatTheme = remember(wallpaperStyle) { chatThemeById(wallpaperStyle) }
+    val isDark = KuzTheme.colors.isDark
+    val canvasColor = if (isDark) chatTheme.darkCanvas else chatTheme.lightCanvas
+    val topBarColor = if (isDark) chatTheme.darkTopBar else chatTheme.lightTopBar
+    val outgoingColor = if (isDark) chatTheme.darkOutgoing else chatTheme.lightOutgoing
+    val incomingColor = if (isDark) chatTheme.darkIncoming else chatTheme.lightIncoming
 
     val chatUi by viewModel.chatState.collectAsStateWithLifecycle()
     val messagesUi by viewModel.messagesState.collectAsStateWithLifecycle()
@@ -190,6 +202,7 @@ fun ChatDetailScreen(
     var replyToMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var editingMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var showAttachSheet by remember { mutableStateOf(false) }
+    var showThemeSheet by remember { mutableStateOf(false) }
     var showEmojiTray by remember { mutableStateOf(false) }
     var composerTrayTab by remember { mutableIntStateOf(0) } // 0 = Emoji, 1 = Stickers
     var selectedPackIndex by remember { mutableIntStateOf(0) }
@@ -317,12 +330,12 @@ fun ChatDetailScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(KuzTheme.colors.chatCanvas)
+            .background(canvasColor)
             .imePadding(),
     ) {
         // Top App Bar
         Surface(
-            color = if (KuzTheme.colors.isDark) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.primary,
+            color = topBarColor,
             shadowElevation = 2.dp,
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -391,6 +404,16 @@ fun ChatDetailScreen(
                         )
                     }
                 }
+                IconButton(
+                    onClick = { showThemeSheet = true },
+                    modifier = Modifier.testTag("chat_theme_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Palette,
+                        contentDescription = "Chat theme",
+                        tint = if (KuzTheme.colors.isDark) MaterialTheme.colorScheme.onSurface else Color.White,
+                    )
+                }
                 if (chat != null && chat.chatType != "self") {
                     IconButton(onClick = {
                         onStartCall(peerUid ?: chat.id, displayTitle, displayColor, "video")
@@ -416,7 +439,7 @@ fun ChatDetailScreen(
 
         // Messages area with custom doodle wallpaper
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            if (wallpaperStyle == "classic") {
+            if (chatTheme.showDoodle) {
                 AsyncImage(
                     model = R.drawable.img_chat_wallpaper,
                     contentDescription = null,
@@ -425,7 +448,7 @@ fun ChatDetailScreen(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxSize()
-                        .alpha(if (KuzTheme.colors.isDark) 0.06f else 0.72f),
+                        .alpha(if (isDark) 0.06f else if (chatTheme.id == "classic") 0.72f else 0.16f),
                 )
             }
 
@@ -499,6 +522,8 @@ fun ChatDetailScreen(
                                 isStarred = starredIds.contains(msg.id),
                                 isPlayingVoice = playingMessageId == msg.id,
                                 isLoadingVoice = loadingVoiceMessageId == msg.id,
+                                outgoingBubbleColor = outgoingColor,
+                                incomingBubbleColor = incomingColor,
                                 onToggleVoice = {
                                     if (msg.attachmentUri.isBlank()) return@MessageBubble
                                     if (playingMessageId == msg.id) {
@@ -1049,6 +1074,80 @@ fun ChatDetailScreen(
             }
         }
     }
+
+    if (showThemeSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showThemeSheet = false },
+            sheetState = sheetState,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+            ) {
+                Text(
+                    text = "Chat Theme",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "Pick your favorite bubble colors and wallpaper",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(16.dp))
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    items(ChatThemePresets, key = { it.id }) { preset ->
+                        val selected = chatTheme.id == preset.id
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .clickable {
+                                    onSetWallpaper(preset.id)
+                                    showThemeSheet = false
+                                }
+                                .testTag("chat_theme_sheet_${preset.id}"),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(54.dp)
+                                    .clip(CircleShape)
+                                    .background(preset.swatchColor)
+                                    .then(
+                                        if (selected) Modifier.border(3.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                                        else Modifier.border(1.dp, KuzTheme.colors.divider, CircleShape)
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Check,
+                                        contentDescription = "Selected",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(24.dp),
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = preset.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                color = if (selected) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -1085,6 +1184,8 @@ private fun MessageBubble(
     isStarred: Boolean,
     isPlayingVoice: Boolean,
     isLoadingVoice: Boolean = false,
+    outgoingBubbleColor: Color = KuzTheme.colors.outgoingBubble,
+    incomingBubbleColor: Color = KuzTheme.colors.incomingBubble,
     onToggleVoice: () -> Unit,
     onReply: () -> Unit,
     onEdit: () -> Unit,
@@ -1096,7 +1197,7 @@ private fun MessageBubble(
     val strings = LocalStrings.current
     var showMenu by remember { mutableStateOf(false) }
 
-    val bubbleColor = if (isMine) KuzTheme.colors.outgoingBubble else KuzTheme.colors.incomingBubble
+    val bubbleColor = if (isMine) outgoingBubbleColor else incomingBubbleColor
     val textColor = if (isMine) KuzTheme.colors.onOutgoingBubble else MaterialTheme.colorScheme.onSurface
 
     val groupedReactions = remember(message.reactions) {

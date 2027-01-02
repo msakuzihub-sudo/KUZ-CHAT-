@@ -199,64 +199,113 @@ fun ActiveCallScreen(
                 )
             ),
     ) {
-        // Full-screen Remote Video Surface
-        if (isVideo && manager != null) {
+        val activeManager = manager
+        val showRemoteVideo = isVideo && activeManager != null && callState?.hasRemoteVideo == true
+        val showLocalVideo = isVideo && !cameraOff && activeManager != null && callState?.hasLocalVideo == true
+
+        // 1. Full-screen Remote Video Surface (only mounted once remote track exists so it never punches a black hole over the avatar)
+        if (showRemoteVideo && activeManager != null) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { ctx ->
                     SurfaceViewRenderer(ctx).apply {
-                        init(manager.eglBase.eglBaseContext, null)
+                        init(activeManager.eglBase.eglBaseContext, null)
+                        setZOrderMediaOverlay(false)
                         setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
                         setEnableHardwareScaler(true)
                         remoteRenderer = this
                     }
                 },
+                update = { view ->
+                    remoteRenderer = view
+                    activeManager.attachRenderers(localRenderer, view)
+                },
                 onRelease = { view ->
+                    if (remoteRenderer === view) remoteRenderer = null
                     try { view.release() } catch (_: Exception) {}
                 },
             )
         }
 
-        // Overlay scrim when no remote video yet so text & avatar are crisp
-        if (!isVideo || callState?.hasRemoteVideo != true) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color(0xFF0B2E2B).copy(alpha = 0.92f),
-                                Color(0xFF0B141A).copy(alpha = 0.95f),
-                            )
+        // 2. Local Camera preview:
+        //    - Full-screen behind translucent header while ringing/connecting (WhatsApp style)
+        //    - Clean rounded PiP at bottom-right ABOVE controls dock once remote video connects (never overlaps caller name!)
+        if (showLocalVideo && activeManager != null) {
+            val localModifier = if (showRemoteVideo) {
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(end = 16.dp, bottom = 128.dp)
+                    .size(width = 104.dp, height = 148.dp)
+                    .clip(RoundedCornerShape(18.dp))
+            } else {
+                Modifier.fillMaxSize()
+            }
+
+            Surface(
+                modifier = localModifier,
+                shape = if (showRemoteVideo) RoundedCornerShape(18.dp) else RoundedCornerShape(0.dp),
+                color = Color.Transparent,
+                border = if (showRemoteVideo) androidx.compose.foundation.BorderStroke(
+                    1.5.dp,
+                    Color.White.copy(alpha = 0.7f),
+                ) else null,
+            ) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { ctx ->
+                        SurfaceViewRenderer(ctx).apply {
+                            init(activeManager.eglBase.eglBaseContext, null)
+                            setMirror(true)
+                            setZOrderMediaOverlay(showRemoteVideo)
+                            setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
+                            setEnableHardwareScaler(true)
+                            localRenderer = this
+                        }
+                    },
+                    update = { view ->
+                        view.setZOrderMediaOverlay(showRemoteVideo)
+                        localRenderer = view
+                        activeManager.attachRenderers(view, remoteRenderer)
+                    },
+                    onRelease = { view ->
+                        if (localRenderer === view) localRenderer = null
+                        try { view.release() } catch (_: Exception) {}
+                    },
+                )
+            }
+        }
+
+        // 3. Top & Bottom gradient scrims so caller name, status & buttons are always crisp over live video
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(220.dp)
+                .align(Alignment.TopCenter)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Black.copy(alpha = 0.72f),
+                            Color.Black.copy(alpha = 0.32f),
+                            Color.Transparent,
                         )
                     )
-            )
-        }
-
-        // Local Camera PiP preview in top-right corner
-        if (isVideo && !cameraOff && manager != null && callState?.hasLocalVideo == true) {
-            AndroidView(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(top = 16.dp, end = 16.dp)
-                    .size(width = 104.dp, height = 148.dp)
-                    .clip(RoundedCornerShape(16.dp)),
-                factory = { ctx ->
-                    SurfaceViewRenderer(ctx).apply {
-                        init(manager.eglBase.eglBaseContext, null)
-                        setMirror(true)
-                        setZOrderMediaOverlay(true)
-                        setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
-                        setEnableHardwareScaler(true)
-                        localRenderer = this
-                    }
-                },
-                onRelease = { view ->
-                    try { view.release() } catch (_: Exception) {}
-                },
-            )
-        }
+                )
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(180.dp)
+                .align(Alignment.BottomCenter)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            Color.Black.copy(alpha = 0.65f),
+                        )
+                    )
+                )
+        )
 
         Column(
             modifier = Modifier
@@ -266,19 +315,31 @@ fun ActiveCallScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            // Top Info
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = if (isVideo) strings.videoCall else strings.voiceCall,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = Color.White.copy(alpha = 0.8f),
-                )
-                Spacer(Modifier.height(8.dp))
+            // Top Info (always completely clear — no PiP overlap!)
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color.Black.copy(alpha = 0.38f),
+                ) {
+                    Text(
+                        text = if (isVideo) strings.videoCall else strings.voiceCall,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color.White.copy(alpha = 0.92f),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
                 Text(
                     text = session.peerName,
                     style = MaterialTheme.typography.headlineLarge,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
@@ -289,19 +350,22 @@ fun ActiveCallScreen(
                         else -> callState?.statusText ?: if (session.outgoing) "Ringing..." else "Connecting..."
                     },
                     style = MaterialTheme.typography.titleMedium,
-                    color = Color.White.copy(alpha = 0.85f),
+                    color = Color.White.copy(alpha = 0.88f),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    maxLines = 2,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 )
             }
 
-            // Center pulsing avatar (shown for voice calls or before remote video connects)
-            if (!isVideo || callState?.hasRemoteVideo != true) {
+            // Center pulsing avatar (shown for voice calls or video calls when camera is off)
+            if (!showRemoteVideo && !showLocalVideo) {
                 Box(contentAlignment = Alignment.Center) {
                     if (callState?.isConnected != true) {
                         Box(
                             modifier = Modifier
                                 .size(156.dp)
                                 .scale(pulse)
-                                .background(Color(0xFF25D366).copy(alpha = 0.14f), CircleShape),
+                                .background(Color(0xFF25D366).copy(alpha = 0.16f), CircleShape),
                         )
                     }
                     KuzAvatar(

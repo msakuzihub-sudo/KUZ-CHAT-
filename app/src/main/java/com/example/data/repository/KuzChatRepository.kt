@@ -41,6 +41,16 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import java.util.Calendar
 import kotlin.math.abs
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class BackupSummary(
+    val chatsCount: Int,
+    val messagesCount: Int,
+    val contactsCount: Int,
+    val restoredContacts: Int = 0,
+    val skippedContacts: Int = 0,
+)
 
 class KuzChatRepository(
     private val db: FirebaseFirestore,
@@ -1716,6 +1726,186 @@ class KuzChatRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- BACKUP & RESTORE (CONVERSATIONS + SAVED CONTACTS) ---
+    suspend fun exportBackupJson(currentUserId: String): Result<Pair<String, BackupSummary>> {
+        var path = "users/$currentUserId/contacts"
+        return try {
+            val uid = requireUserId()
+            require(uid == currentUserId) { "Account mismatch. Please sign in again." }
+
+            val contactsSnap = db.collection("users").document(uid).collection("contacts").get().await()
+            val contacts = contactsSnap.toObjects(SavedContact::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            val contactsArray = JSONArray()
+            contacts.forEach { contact ->
+                contactsArray.put(
+                    JSONObject().apply {
+                        put("id", contact.id)
+                        put("name", contact.name)
+                        put("phoneNumber", contact.phoneNumber)
+                        put("notes", contact.notes)
+                    }
+                )
+            }
+
+            path = "chats"
+            val chatsSnap = db.collection("chats")
+                .whereArrayContains("memberUids", uid)
+                .get()
+                .await()
+            val chats = chatsSnap.toObjects(Chat::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            val chatsArray = JSONArray()
+            var totalMessages = 0
+
+            for (chat in chats) {
+                val messagesArray = JSONArray()
+                val msgsSnap = runCatching {
+                    db.collection("chats").document(chat.id).collection("messages")
+                        .whereArrayContains("memberUids", uid)
+                        .get()
+                        .await()
+                }.getOrNull()
+
+                if (msgsSnap != null) {
+                    val messages = msgsSnap
+                        .toObjects(ChatMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedBy { it.createdAt ?: Timestamp(0, 0) }
+                    messages.forEach { msg ->
+                        messagesArray.put(
+                            JSONObject().apply {
+                                put("id", msg.id)
+                                put("senderId", msg.senderId)
+                                put("senderName", msg.senderName)
+                                put("text", msg.text)
+                                put("messageType", msg.messageType)
+                                put("attachmentName", msg.attachmentName)
+                                put("attachmentMeta", msg.attachmentMeta)
+                                put("deletedForEveryone", msg.deletedForEveryone)
+                                put("edited", msg.edited)
+                                put("createdAt", msg.createdAt?.toDate()?.time ?: 0L)
+                            }
+                        )
+                    }
+                    totalMessages += messages.size
+                }
+
+                val membersArray = JSONArray()
+                chat.memberUids.forEach { membersArray.put(it) }
+
+                chatsArray.put(
+                    JSONObject().apply {
+                        put("id", chat.id)
+                        put("chatType", chat.chatType)
+                        put("title", chat.title)
+                        put("description", chat.description)
+                        put("memberUids", membersArray)
+                        put("lastMessageText", chat.lastMessageText)
+                        put("lastMessageAt", chat.lastMessageAt?.toDate()?.time ?: 0L)
+                        put("messages", messagesArray)
+                    }
+                )
+            }
+
+            val root = JSONObject().apply {
+                put("app", "Kuz Chat")
+                put("version", 1)
+                put("exportedAt", System.currentTimeMillis())
+                put("userId", uid)
+                put("contacts", contactsArray)
+                put("chats", chatsArray)
+            }
+
+            val summary = BackupSummary(
+                chatsCount = chats.size,
+                messagesCount = totalMessages,
+                contactsCount = contacts.size,
+            )
+            Result.success(root.toString(2) to summary)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun restoreBackupJson(currentUserId: String, jsonText: String): Result<BackupSummary> {
+        var path = "users/$currentUserId/contacts"
+        return try {
+            val uid = requireUserId()
+            require(uid == currentUserId) { "Account mismatch. Please sign in again." }
+            require(jsonText.isNotBlank()) { "Selected backup file is empty." }
+
+            val root = JSONObject(jsonText)
+            require(root.has("contacts") || root.has("chats")) {
+                "Invalid backup file format. Please select a Kuz Chat JSON backup."
+            }
+
+            val existingSnap = db.collection("users").document(uid).collection("contacts").get().await()
+            val existingContacts = existingSnap.toObjects(SavedContact::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            val existingKeys = mutableSetOf<String>()
+            existingContacts.forEach { contact ->
+                val digits = contact.phoneNumber.filter { it.isDigit() }
+                if (digits.length >= 3) {
+                    existingKeys.add(digits)
+                    val trimmed = digits.trimStart('0')
+                    if (trimmed.length >= 9) existingKeys.add(trimmed.takeLast(9))
+                }
+            }
+
+            val contactsArray = root.optJSONArray("contacts") ?: JSONArray()
+            var restored = 0
+            var skipped = 0
+
+            for (i in 0 until contactsArray.length()) {
+                val obj = contactsArray.optJSONObject(i) ?: continue
+                val name = obj.optString("name", "").trim()
+                val phone = obj.optString("phoneNumber", "").trim()
+                val notes = obj.optString("notes", "").trim()
+                val digits = phone.filter { it.isDigit() }
+                if (name.isEmpty() || digits.length < 3) {
+                    skipped++
+                    continue
+                }
+                val trimmed = digits.trimStart('0')
+                val tail = if (trimmed.length >= 9) trimmed.takeLast(9) else ""
+                if (digits in existingKeys || (tail.isNotEmpty() && tail in existingKeys)) {
+                    skipped++
+                    continue
+                }
+                val saveResult = saveContact(name, phone, notes)
+                if (saveResult.isSuccess) {
+                    existingKeys.add(digits)
+                    if (tail.isNotEmpty()) existingKeys.add(tail)
+                    restored++
+                } else {
+                    skipped++
+                }
+            }
+
+            val chatsArray = root.optJSONArray("chats") ?: JSONArray()
+            var backupMessagesCount = 0
+            for (i in 0 until chatsArray.length()) {
+                val chatObj = chatsArray.optJSONObject(i) ?: continue
+                backupMessagesCount += (chatObj.optJSONArray("messages")?.length() ?: 0)
+            }
+
+            Result.success(
+                BackupSummary(
+                    chatsCount = chatsArray.length(),
+                    messagesCount = backupMessagesCount,
+                    contactsCount = contactsArray.length(),
+                    restoredContacts = restored,
+                    skippedContacts = skipped,
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
         }
     }

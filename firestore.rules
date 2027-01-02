@@ -81,7 +81,7 @@ service cloud.firestore {
              data.readReceipts is bool &&
              data.lastSeenVisible is bool &&
              data.notificationsEnabled is bool &&
-             data.chatWallpaperStyle in ['classic', 'solid', 'minimal'] &&
+             data.chatWallpaperStyle in ['classic', 'solid', 'minimal', 'ocean', 'sunset', 'lavender', 'rose'] &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -472,6 +472,7 @@ service cloud.firestore {
                        incoming().createdBy == request.auth.uid &&
                        request.auth.uid in incoming().memberUids &&
                        request.auth.uid in incoming().adminUids &&
+                       (incoming().chatType != 'group' || isAdmin()) &&
                        (!('suspended' in incoming()) || incoming().suspended == false) &&
                        !('suspendedReason' in incoming()) &&
                        incoming().keys().hasAll(['chatType', 'title', 'avatarColor', 'memberUids', 'adminUids', 'createdBy', 'lastMessageText', 'lastMessageType', 'createdAt', 'updatedAt']) &&
@@ -543,7 +544,7 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(channelId);
       allow list: if isSignedIn();
 
-      allow create: if isSignedIn() &&
+      allow create: if isAdmin() &&
                        isValidId(channelId) &&
                        incoming().createdBy == request.auth.uid &&
                        request.auth.uid in incoming().adminUids &&
@@ -559,7 +560,7 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        incoming().verified == existing().verified && (
                          // Action: Admin updates channel info or last post preview
-                         (request.auth.uid in existing().adminUids &&
+                         ((isAdmin() || request.auth.uid in existing().adminUids) &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'avatarColor', 'lastPostText', 'lastPostAt', 'updatedAt'])) ||
                          // Action: Any signed-in user follows / unfollows channel
                          incoming().diff(existing()).affectedKeys().hasOnly(['followerUids', 'updatedAt'])
@@ -567,7 +568,7 @@ service cloud.firestore {
 
       allow delete: if isSignedIn() &&
                        isValidId(channelId) &&
-                       request.auth.uid in existing().adminUids;
+                       (isAdmin() || request.auth.uid in existing().adminUids);
 
       // Channel posts: strictly ADMIN ONLY to create or delete; followers can read & react
       match /posts/{postId} {
@@ -582,7 +583,7 @@ service cloud.firestore {
                          incoming().keys().hasAll(['channelId', 'authorId', 'authorName', 'text', 'postType', 'reactions', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['channelId', 'authorId', 'authorName', 'text', 'postType', 'attachmentUri', 'reactions', 'createdAt', 'updatedAt']) &&
                          isValidChannelPost(incoming()) &&
-                         request.auth.uid in get(/databases/$(database)/documents/channels/$(channelId)).data.adminUids;
+                         (isAdmin() || request.auth.uid in get(/databases/$(database)/documents/channels/$(channelId)).data.adminUids);
 
         allow update: if isSignedIn() &&
                          isValidId(channelId) &&
@@ -598,7 +599,7 @@ service cloud.firestore {
         allow delete: if isSignedIn() &&
                          isValidId(channelId) &&
                          isValidId(postId) &&
-                         request.auth.uid in get(/databases/$(database)/documents/channels/$(channelId)).data.adminUids;
+                         (isAdmin() || request.auth.uid in get(/databases/$(database)/documents/channels/$(channelId)).data.adminUids);
       }
     }
 

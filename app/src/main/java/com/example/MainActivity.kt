@@ -89,6 +89,7 @@ import com.example.ui.components.PostAnnouncementDialog
 import com.example.ui.screens.ActiveCallScreen
 import com.example.ui.screens.AdminDashboardScreen
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.BackupRestoreScreen
 import com.example.ui.screens.CallsTabScreen
 import com.example.ui.screens.ChannelDetailScreen
 import com.example.ui.screens.ChatDetailScreen
@@ -125,6 +126,7 @@ sealed interface KuzScreen {
     data class NewChat(val startInGroupMode: Boolean = false) : KuzScreen
     data object Starred : KuzScreen
     data object Settings : KuzScreen
+    data object BackupRestore : KuzScreen
     data object AdminDashboard : KuzScreen
     data object GetVerified : KuzScreen
 }
@@ -224,6 +226,9 @@ private fun AuthenticatedKuzApp(
     val toastMsg by mainViewModel.toastMessage.collectAsStateWithLifecycle()
     val activeCall by mainViewModel.activeCall.collectAsStateWithLifecycle()
     val activeGroupCall by mainViewModel.activeGroupCall.collectAsStateWithLifecycle()
+    val lastBackupAt by mainViewModel.lastBackupAt.collectAsStateWithLifecycle()
+    val backupBusy by mainViewModel.backupBusy.collectAsStateWithLifecycle()
+    val backupStatus by mainViewModel.backupStatus.collectAsStateWithLifecycle()
 
     LaunchedEffect(toastMsg) {
         toastMsg?.let {
@@ -240,6 +245,8 @@ private fun AuthenticatedKuzApp(
     var showPostAnnouncementDialog by remember { mutableStateOf(false) }
 
     val allProfiles = (profilesState as? UiState.Success)?.data.orEmpty()
+    val allSavedContacts = (contactsState as? UiState.Success)?.data.orEmpty()
+    val allChatsCount = (chatsState as? UiState.Success)?.data?.size ?: 0
     val myProfile = allProfiles.firstOrNull { it.uid == currentUserId }
     val mySettings = (settingsState as? UiState.Success)?.data
     val allStarred = (starredState as? UiState.Success)?.data.orEmpty()
@@ -336,6 +343,7 @@ private fun AuthenticatedKuzApp(
                 allProfiles = allProfiles,
                 starredMessages = allStarred,
                 wallpaperStyle = wallpaperStyle,
+                onSetWallpaper = { mainViewModel.setWallpaperStyle(it) },
                 onBack = { currentScreen = KuzScreen.Home },
                 onOpenInfo = { chatId -> currentScreen = KuzScreen.ChatInfo(chatId) },
                 onStartCall = { peerId, peerName, color, type ->
@@ -397,11 +405,18 @@ private fun AuthenticatedKuzApp(
 
         KuzScreen.SavedContacts -> {
             SavedContactsScreen(
+                currentUserId = currentUserId,
+                allProfiles = allProfiles,
                 contactsState = contactsState,
                 onBack = { currentScreen = KuzScreen.Home },
                 onSaveContact = { name, phone, notes -> mainViewModel.saveContact(name, phone, notes) },
                 onUpdateContact = { id, name, phone, notes -> mainViewModel.updateContact(id, name, phone, notes) },
                 onDeleteContact = { mainViewModel.deleteContact(it) },
+                onChatWithPeer = { peer ->
+                    mainViewModel.openDirectChat(peer) { chatId ->
+                        currentScreen = KuzScreen.ChatDetail(chatId)
+                    }
+                },
                 onStartCall = { peerId, peerName, color, type ->
                     mainViewModel.startCall(peerId, peerName, color, type)
                 },
@@ -414,6 +429,7 @@ private fun AuthenticatedKuzApp(
                 profilesState = profilesState,
                 contactsState = contactsState,
                 startInGroupMode = screen.startInGroupMode,
+                isAdmin = mainViewModel.isAdmin,
                 onBack = { currentScreen = KuzScreen.Home },
                 onSelectSelfChat = {
                     mainViewModel.openSelfChat { chatId ->
@@ -454,9 +470,10 @@ private fun AuthenticatedKuzApp(
                 isAdmin = mainViewModel.isAdmin,
                 onBack = { currentScreen = KuzScreen.Home },
                 onOpenSavedContacts = { currentScreen = KuzScreen.SavedContacts },
+                onOpenBackupRestore = { currentScreen = KuzScreen.BackupRestore },
                 onOpenGetVerified = { currentScreen = KuzScreen.GetVerified },
                 onOpenAdminPanel = { currentScreen = KuzScreen.AdminDashboard },
-                onUpdateProfile = { name, about -> mainViewModel.updateProfile(name, about) },
+                onUpdateProfile = { name, about, photoUrl -> mainViewModel.updateProfile(name, about, photoUrl) },
                 onSetThemeMode = { mainViewModel.setThemeMode(it) },
                 onSetWallpaper = { mainViewModel.setWallpaperStyle(it) },
                 onToggleReadReceipts = { mainViewModel.updatePrivacyToggle(readReceipts = it) },
@@ -466,6 +483,20 @@ private fun AuthenticatedKuzApp(
                     mainViewModel.setOfflineBeforeSignOut()
                     signOut(credentialManager, scope)
                 },
+            )
+        }
+
+        KuzScreen.BackupRestore -> {
+            BackupRestoreScreen(
+                chatsCount = allChatsCount,
+                savedContactsCount = allSavedContacts.size,
+                lastBackupAt = lastBackupAt,
+                isBusy = backupBusy,
+                statusMessage = backupStatus,
+                onBack = { currentScreen = KuzScreen.Settings },
+                onPrepareBackupJson = { onReady -> mainViewModel.prepareBackupJson(onReady) },
+                onRestoreBackupJson = { json -> mainViewModel.restoreBackupJson(json) },
+                onReportError = { msg -> mainViewModel.showToast(msg) },
             )
         }
 
@@ -534,11 +565,20 @@ private fun AuthenticatedKuzApp(
                                 )
                             },
                             actions = {
-                                IconButton(
-                                    onClick = { currentScreen = KuzScreen.NewChat(startInGroupMode = selectedTab == 2) },
-                                    modifier = Modifier.testTag("top_new_chat_button"),
-                                ) {
-                                    Icon(Icons.Outlined.GroupAdd, contentDescription = strings.newGroup)
+                                if (mainViewModel.isAdmin) {
+                                    IconButton(
+                                        onClick = { currentScreen = KuzScreen.NewChat(startInGroupMode = selectedTab == 2) },
+                                        modifier = Modifier.testTag("top_new_chat_button"),
+                                    ) {
+                                        Icon(Icons.Outlined.GroupAdd, contentDescription = strings.newGroup)
+                                    }
+                                } else {
+                                    IconButton(
+                                        onClick = { currentScreen = KuzScreen.NewChat(startInGroupMode = false) },
+                                        modifier = Modifier.testTag("top_new_chat_button"),
+                                    ) {
+                                        Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = strings.newChat)
+                                    }
                                 }
                                 Box {
                                     IconButton(
@@ -551,14 +591,16 @@ private fun AuthenticatedKuzApp(
                                         expanded = overflowExpanded,
                                         onDismissRequest = { overflowExpanded = false },
                                     ) {
-                                        DropdownMenuItem(
-                                            text = { Text(strings.newGroup) },
-                                            leadingIcon = { Icon(Icons.Outlined.GroupAdd, null) },
-                                            onClick = {
-                                                overflowExpanded = false
-                                                currentScreen = KuzScreen.NewChat(startInGroupMode = true)
-                                            },
-                                        )
+                                        if (mainViewModel.isAdmin) {
+                                            DropdownMenuItem(
+                                                text = { Text(strings.newGroup) },
+                                                leadingIcon = { Icon(Icons.Outlined.GroupAdd, null) },
+                                                onClick = {
+                                                    overflowExpanded = false
+                                                    currentScreen = KuzScreen.NewChat(startInGroupMode = true)
+                                                },
+                                            )
+                                        }
                                         DropdownMenuItem(
                                             text = { Text(strings.savedContacts) },
                                             leadingIcon = { Icon(Icons.Outlined.Contacts, null) },
@@ -679,7 +721,7 @@ private fun AuthenticatedKuzApp(
                     floatingActionButton = {
                         FloatingActionButton(
                             onClick = {
-                                currentScreen = KuzScreen.NewChat(startInGroupMode = selectedTab == 2)
+                                currentScreen = KuzScreen.NewChat(startInGroupMode = selectedTab == 2 && mainViewModel.isAdmin)
                             },
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -730,6 +772,8 @@ private fun AuthenticatedKuzApp(
                                 0 -> ChatsTabScreen(
                                     currentUserId = currentUserId,
                                     chatsState = chatsState,
+                                    allProfiles = allProfiles,
+                                    savedContacts = allSavedContacts,
                                     announcementsState = announcementsState,
                                     canPostAnnouncements = canPostAnnouncements,
                                     isAdmin = mainViewModel.isAdmin,
@@ -741,6 +785,18 @@ private fun AuthenticatedKuzApp(
                                         } else {
                                             currentScreen = KuzScreen.ChatDetail(chatId)
                                         }
+                                    },
+                                    onSelectPeer = { peer ->
+                                        mainViewModel.openDirectChat(peer) { chatId ->
+                                            if (useSplitPane) {
+                                                desktopSelectedChatId = chatId
+                                            } else {
+                                                currentScreen = KuzScreen.ChatDetail(chatId)
+                                            }
+                                        }
+                                    },
+                                    onStartCall = { peerId, peerName, color, type ->
+                                        mainViewModel.startCall(peerId, peerName, color, type)
                                     },
                                     onNewChatClick = { currentScreen = KuzScreen.NewChat(false) },
                                     onNewGroupClick = { currentScreen = KuzScreen.NewChat(true) },
@@ -766,6 +822,7 @@ private fun AuthenticatedKuzApp(
                                 1 -> UpdatesTabScreen(
                                     currentUserId = currentUserId,
                                     myProfile = myProfile,
+                                    isAdmin = mainViewModel.isAdmin,
                                     statusesState = statusesState,
                                     channelsState = channelsState,
                                     onPostStatus = { text, hex, type, uri ->
@@ -785,6 +842,7 @@ private fun AuthenticatedKuzApp(
                                 )
                                 2 -> CommunitiesTabScreen(
                                     chatsState = chatsState,
+                                    isAdmin = mainViewModel.isAdmin,
                                     onOpenChat = { chatId ->
                                         if (useSplitPane) {
                                             selectedTab = 0
@@ -834,6 +892,7 @@ private fun AuthenticatedKuzApp(
                                         allProfiles = allProfiles,
                                         starredMessages = allStarred,
                                         wallpaperStyle = wallpaperStyle,
+                                        onSetWallpaper = { mainViewModel.setWallpaperStyle(it) },
                                         onBack = { desktopSelectedChatId = null },
                                         onOpenInfo = { chatId -> currentScreen = KuzScreen.ChatInfo(chatId) },
                                         onStartCall = { peerId, peerName, color, type ->

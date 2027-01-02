@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.GroupAdd
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
@@ -43,6 +44,7 @@ import com.example.ui.theme.LocalStrings
 @Composable
 fun CommunitiesTabScreen(
     chatsState: UiState<List<ChatRowItem>>,
+    isAdmin: Boolean = false,
     onOpenChat: (String) -> Unit,
     onCreateGroup: () -> Unit,
 ) {
@@ -56,43 +58,79 @@ fun CommunitiesTabScreen(
         contentPadding = PaddingValues(bottom = 96.dp),
     ) {
         item(key = "create_group_card") {
-            Surface(
-                onClick = onCreateGroup,
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                shape = RoundedCornerShape(20.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp)
-                    .testTag("create_group_card"),
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+            if (isAdmin) {
+                Surface(
+                    onClick = onCreateGroup,
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp)
+                        .testTag("create_group_card"),
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(48.dp),
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.GroupAdd,
+                                contentDescription = strings.createGroup,
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.padding(12.dp),
+                            )
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = strings.newGroup,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = strings.communitiesSubtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            } else {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp)
+                        .testTag("groups_admin_only_banner"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.GroupAdd,
-                            contentDescription = strings.createGroup,
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.padding(12.dp),
+                            imageVector = Icons.Filled.Lock,
+                            contentDescription = "Admin only",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp),
                         )
-                    }
-                    Spacer(Modifier.width(14.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = strings.newGroup,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            text = strings.communitiesSubtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Groups are Admin Only",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "Only the Admin can create new groups. You will see groups you're added to below.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
@@ -102,7 +140,7 @@ fun CommunitiesTabScreen(
             item(key = "no_groups") {
                 KuzEmptyState(
                     title = strings.noGroupsTitle,
-                    subtitle = strings.noGroupsSubtitle,
+                    subtitle = if (isAdmin) strings.noGroupsSubtitle else "Only the Admin can create new groups.",
                     iconContent = {
                         Icon(
                             imageVector = Icons.Outlined.Groups,
@@ -111,13 +149,15 @@ fun CommunitiesTabScreen(
                             modifier = Modifier.size(72.dp),
                         )
                     },
-                    actionContent = {
-                        Button(onClick = onCreateGroup, shape = RoundedCornerShape(24.dp)) {
-                            Icon(Icons.Filled.GroupAdd, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(strings.createGroup)
+                    actionContent = if (isAdmin) {
+                        {
+                            Button(onClick = onCreateGroup, shape = RoundedCornerShape(24.dp)) {
+                                Icon(Icons.Filled.GroupAdd, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(strings.createGroup)
+                            }
                         }
-                    },
+                    } else null,
                 )
             }
         } else {

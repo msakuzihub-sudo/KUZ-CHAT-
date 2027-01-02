@@ -85,3 +85,24 @@ fun phoneMatchesQuery(phoneNumber: String, phoneDigits: String, query: String): 
     val storedDigits = phoneDigits.ifBlank { phoneNumber.filter { it.isDigit() } }
     return storedDigits.contains(qDigits) || (qTrimmedZero.length >= 3 && storedDigits.contains(qTrimmedZero))
 }
+
+fun findMatchingProfileByPhone(
+    profiles: List<PublicProfile>,
+    rawPhone: String,
+    excludeUid: String,
+): PublicProfile? {
+    val targetDigits = rawPhone.filter { it.isDigit() }
+    if (targetDigits.length < 7) return null
+    val targetTrimmed = targetDigits.trimStart('0')
+    val targetTail = if (targetTrimmed.length >= 9) targetTrimmed.takeLast(9) else targetTrimmed
+    return profiles.firstOrNull { profile ->
+        if (profile.uid == excludeUid) return@firstOrNull false
+        val pDigits = profile.phoneDigits.ifBlank { profile.phoneNumber.filter { it.isDigit() } }
+        if (pDigits.length < 7) return@firstOrNull false
+        val pTrimmed = pDigits.trimStart('0')
+        pDigits == targetDigits ||
+            pTrimmed == targetTrimmed ||
+            pDigits.endsWith(targetTail) ||
+            targetDigits.endsWith(if (pTrimmed.length >= 9) pTrimmed.takeLast(9) else pTrimmed)
+    }
+}

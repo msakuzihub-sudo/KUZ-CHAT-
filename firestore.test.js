@@ -81,31 +81,21 @@ test("Saved contacts are strictly owner-only (PII phone numbers isolated)", asyn
   );
 });
 
-test("Channels: only admin can create posts, edit info, or delete; followers can follow & react", async () => {
+test("Channels: only admin can create channels/posts, edit info, or delete; followers can follow & react", async () => {
+  const adminUid = "admin_msakuzi";
+  const adminDb = testEnv.authenticatedContext(adminUid, {
+    email: "msakuzihub@gmail.com",
+    email_verified: true,
+  }).firestore();
   const aliceDb = testEnv.authenticatedContext(ALICE).firestore();
   const bobDb = testEnv.authenticatedContext(BOB).firestore();
   const now = new Date(Date.now() - 3000);
 
-  // Alice creates a channel (cannot self-verify)
+  // Regular user CANNOT create a channel
   await assertFails(
-    aliceDb.collection("channels").doc("ch_bad").set({
-      name: "Fake Verified",
+    aliceDb.collection("channels").doc("ch_alice").set({
+      name: "Unauthorized Channel",
       description: "Test",
-      avatarColor: 0xFF008069,
-      createdBy: ALICE,
-      adminUids: [ALICE],
-      followerUids: [ALICE],
-      lastPostText: "",
-      verified: true,
-      createdAt: now,
-      updatedAt: now,
-    })
-  );
-
-  await assertSucceeds(
-    aliceDb.collection("channels").doc("ch_1").set({
-      name: "Kuz Tech News",
-      description: "Daily updates",
       avatarColor: 0xFF008069,
       createdBy: ALICE,
       adminUids: [ALICE],
@@ -117,12 +107,43 @@ test("Channels: only admin can create posts, edit info, or delete; followers can
     })
   );
 
+  // Admin cannot self-verify on create
+  await assertFails(
+    adminDb.collection("channels").doc("ch_bad").set({
+      name: "Fake Verified",
+      description: "Test",
+      avatarColor: 0xFF008069,
+      createdBy: adminUid,
+      adminUids: [adminUid],
+      followerUids: [adminUid],
+      lastPostText: "",
+      verified: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    adminDb.collection("channels").doc("ch_1").set({
+      name: "Kuz Tech News",
+      description: "Daily updates",
+      avatarColor: 0xFF008069,
+      createdBy: adminUid,
+      adminUids: [adminUid],
+      followerUids: [adminUid],
+      lastPostText: "",
+      verified: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
   // Admin posts to channel
   await assertSucceeds(
-    aliceDb.collection("channels").doc("ch_1").collection("posts").doc("p_1").set({
+    adminDb.collection("channels").doc("ch_1").collection("posts").doc("p_1").set({
       channelId: "ch_1",
-      authorId: ALICE,
-      authorName: "Alice",
+      authorId: adminUid,
+      authorName: "Admin",
       text: "Welcome to our channel!",
       postType: "text",
       reactions: [],
@@ -134,7 +155,7 @@ test("Channels: only admin can create posts, edit info, or delete; followers can
   // Bob can follow and react to post
   await assertSucceeds(
     bobDb.collection("channels").doc("ch_1").update({
-      followerUids: [ALICE, BOB],
+      followerUids: [adminUid, BOB],
       updatedAt: new Date(Date.now() - 500),
     })
   );
@@ -505,10 +526,11 @@ test("Admin can suspend groups and suspended groups block new messages", async (
   const bobDb = testEnv.authenticatedContext(BOB).firestore();
   const now = new Date(Date.now() - 4000);
 
-  await assertSucceeds(
-    aliceDb.collection("chats").doc("grp_1").set({
+  // Regular user CANNOT create a group
+  await assertFails(
+    aliceDb.collection("chats").doc("grp_alice").set({
       chatType: "group",
-      title: "Community Group",
+      title: "Unauthorized Group",
       avatarColor: 0xFF008069,
       memberUids: [ALICE, BOB],
       adminUids: [ALICE],
@@ -520,7 +542,23 @@ test("Admin can suspend groups and suspended groups block new messages", async (
     })
   );
 
-  // Group owner cannot self-suspend
+  // Admin CAN create a group
+  await assertSucceeds(
+    adminDb.collection("chats").doc("grp_1").set({
+      chatType: "group",
+      title: "Community Group",
+      avatarColor: 0xFF008069,
+      memberUids: [adminUid, ALICE, BOB],
+      adminUids: [adminUid],
+      createdBy: adminUid,
+      lastMessageText: "",
+      lastMessageType: "text",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Member cannot self-suspend
   await assertFails(
     aliceDb.collection("chats").doc("grp_1").update({
       suspended: true,
@@ -545,7 +583,7 @@ test("Admin can suspend groups and suspended groups block new messages", async (
       chatId: "grp_1",
       senderId: BOB,
       senderName: "Bob",
-      memberUids: [ALICE, BOB],
+      memberUids: [adminUid, ALICE, BOB],
       text: "Hello?",
       messageType: "text",
       reactions: [],
@@ -570,7 +608,7 @@ test("Admin can suspend groups and suspended groups block new messages", async (
       chatId: "grp_1",
       senderId: BOB,
       senderName: "Bob",
-      memberUids: [ALICE, BOB],
+      memberUids: [adminUid, ALICE, BOB],
       text: "Check this clip",
       messageType: "video",
       attachmentUri: "kuzmedia://vid_123",

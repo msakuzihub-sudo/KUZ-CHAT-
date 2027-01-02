@@ -101,6 +101,7 @@ import kotlinx.coroutines.launch
 fun UpdatesTabScreen(
     currentUserId: String,
     myProfile: PublicProfile?,
+    isAdmin: Boolean = false,
     statusesState: UiState<List<StatusUpdate>>,
     channelsState: UiState<List<Channel>>,
     onPostStatus: (text: String, bgColorHex: String, statusType: String, attachmentUri: String?) -> Unit,
@@ -370,15 +371,41 @@ fun UpdatesTabScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Button(
-                        onClick = { showCreateChannelDialog = true },
-                        shape = RoundedCornerShape(20.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                        modifier = Modifier.testTag("create_channel_button"),
-                    ) {
-                        Icon(Icons.Filled.Add, null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(strings.createChannel)
+                    if (isAdmin) {
+                        Button(
+                            onClick = { showCreateChannelDialog = true },
+                            shape = RoundedCornerShape(20.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            modifier = Modifier.testTag("create_channel_button"),
+                        ) {
+                            Icon(Icons.Filled.Add, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(strings.createChannel)
+                        }
+                    } else {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(14.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            ) {
+                                Icon(
+                                    Icons.Filled.Lock,
+                                    contentDescription = "Admin only",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = "Admin only",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -629,7 +656,7 @@ fun UpdatesTabScreen(
         }
     }
 
-    if (showCreateChannelDialog) {
+    if (showCreateChannelDialog && isAdmin) {
         var name by remember { mutableStateOf("") }
         var desc by remember { mutableStateOf("") }
         AlertDialog(

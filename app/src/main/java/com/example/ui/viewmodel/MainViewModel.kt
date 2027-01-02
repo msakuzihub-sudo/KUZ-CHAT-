@@ -37,6 +37,9 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainViewModel(
     private val repository: KuzChatRepository,
@@ -68,6 +71,15 @@ class MainViewModel(
 
     private val _phoneSetupError = MutableStateFlow<String?>(null)
     val phoneSetupError: StateFlow<String?> = _phoneSetupError.asStateFlow()
+
+    val lastBackupAt: StateFlow<String> = preferences.lastBackupAt
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), "")
+
+    private val _backupBusy = MutableStateFlow(false)
+    val backupBusy: StateFlow<Boolean> = _backupBusy.asStateFlow()
+
+    private val _backupStatus = MutableStateFlow<String?>(null)
+    val backupStatus: StateFlow<String?> = _backupStatus.asStateFlow()
 
     init {
         viewModelScope.launch {
@@ -753,6 +765,56 @@ class MainViewModel(
     fun setOfflineBeforeSignOut() {
         viewModelScope.launch {
             repository.setOnlinePresence(false)
+        }
+    }
+
+    // --- BACKUP & RESTORE ---
+    fun prepareBackupJson(onReady: (String) -> Unit) {
+        if (_backupBusy.value) return
+        viewModelScope.launch {
+            _backupBusy.value = true
+            _backupStatus.value = null
+            repository.exportBackupJson(currentUserId)
+                .onSuccess { (json, summary) ->
+                    val stamp = SimpleDateFormat("MMM d, yyyy • HH:mm", Locale.getDefault()).format(Date())
+                    preferences.setLastBackupAt(stamp)
+                    val msg = "Backup ready: ${summary.chatsCount} chats, ${summary.messagesCount} messages, ${summary.contactsCount} saved numbers."
+                    _backupStatus.value = msg
+                    _toastMessage.value = "Choose where to save your backup"
+                    onReady(json)
+                }
+                .onFailure { err ->
+                    val msg = err.localizedMessage ?: "Failed to create backup."
+                    _backupStatus.value = msg
+                    _toastMessage.value = msg
+                }
+            _backupBusy.value = false
+        }
+    }
+
+    fun restoreBackupJson(jsonText: String) {
+        if (_backupBusy.value) return
+        viewModelScope.launch {
+            _backupBusy.value = true
+            _backupStatus.value = null
+            repository.restoreBackupJson(currentUserId, jsonText)
+                .onSuccess { summary ->
+                    val msg = buildString {
+                        append("Restore complete: added ${summary.restoredContacts} new saved numbers")
+                        if (summary.skippedContacts > 0) {
+                            append(" (${summary.skippedContacts} already saved/skipped)")
+                        }
+                        append(". Backup contained ${summary.chatsCount} chats and ${summary.messagesCount} messages (cloud-synced).")
+                    }
+                    _backupStatus.value = msg
+                    _toastMessage.value = "Restored ${summary.restoredContacts} saved numbers"
+                }
+                .onFailure { err ->
+                    val msg = err.localizedMessage ?: "Failed to restore backup."
+                    _backupStatus.value = msg
+                    _toastMessage.value = msg
+                }
+            _backupBusy.value = false
         }
     }
 }
