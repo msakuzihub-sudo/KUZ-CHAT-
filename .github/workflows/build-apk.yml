@@ -58,8 +58,13 @@ jobs:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            echo "$DEBUG_KEYSTORE_BASE64" | base64 -d > debug.keystore
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > debug.keystore
+            echo "Loaded debug.keystore from GitHub Secret DEBUG_KEYSTORE_BASE64."
+          elif [ -f debug.keystore.base64 ]; then
+            tr -d '\n\r ' < debug.keystore.base64 | base64 -d > debug.keystore
+            echo "Loaded debug.keystore from committed debug.keystore.base64."
           elif [ ! -f debug.keystore ]; then
+            echo "::warning::debug.keystore.base64 not found! Generating a temporary keystore; Google Sign-In will fail until its SHA-1 is added to Firebase Console."
             keytool -genkey -v \
               -keystore debug.keystore \
               -storepass android \
@@ -71,7 +76,7 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Print signing SHA-1 (add to Firebase Console if needed)
+      - name: Print signing SHA-1 (must match Firebase Console)
         run: |
           keytool -list -v \
             -keystore debug.keystore \
